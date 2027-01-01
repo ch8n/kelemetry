@@ -21,33 +21,7 @@ Lightweight Kotlin/JVM telemetry & observability library (`:kelemetry-core`) wit
 
 ## Install from GitHub
 
-### Option 1 — GitHub Packages (Official)
-
-1. Create a GitHub Personal Access Token (classic) with **`read:packages`** scope.
-2. Add credentials to `~/.gradle/gradle.properties` (never commit tokens):
-   ```properties
-   gpr.user=YOUR_GITHUB_USERNAME
-   gpr.key=YOUR_GITHUB_PAT_WITH_READ_PACKAGES
-   ```
-3. Add the repository and dependency in your `settings.gradle.kts` / `build.gradle.kts`:
-   ```kotlin
-   repositories {
-       maven {
-           name = "GitHubPackages"
-           url = uri("https://maven.pkg.github.com/ch8n/kelemetry")
-           credentials {
-               username = findProperty("gpr.user") as String? ?: System.getenv("GITHUB_ACTOR")
-               password = findProperty("gpr.key") as String? ?: System.getenv("GITHUB_TOKEN")
-           }
-       }
-   }
-
-   dependencies {
-       implementation("io.kelemetry:kelemetry-core:0.1.0")
-   }
-   ```
-
-### Option 2 — JitPack (Zero-Auth for Public Repos)
+### JitPack (Recommended — No Token Needed)
 
 ```kotlin
 repositories {
@@ -56,6 +30,28 @@ repositories {
 
 dependencies {
     implementation("com.github.ch8n.kelemetry:kelemetry-core:v0.1.0")
+}
+```
+
+### Published Package (GitHub Packages)
+
+Package page: [github.com/ch8n/kelemetry/packages/3507817](https://github.com/ch8n/kelemetry/packages/3507817)
+
+Unlike JitPack, GitHub Packages requires a GitHub Personal Access Token with `read:packages` scope in `~/.gradle/gradle.properties` (`gpr.user` / `gpr.key`):
+
+```kotlin
+repositories {
+    maven {
+        url = uri("https://maven.pkg.github.com/ch8n/kelemetry")
+        credentials {
+            username = findProperty("gpr.user") as String? ?: System.getenv("GITHUB_ACTOR")
+            password = findProperty("gpr.key") as String? ?: System.getenv("GITHUB_TOKEN")
+        }
+    }
+}
+
+dependencies {
+    implementation("io.kelemetry:kelemetry-core:0.1.0")
 }
 ```
 

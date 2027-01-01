@@ -3,11 +3,13 @@ package io.kelemetry.web
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,17 +18,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,30 +43,52 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.CanvasBasedWindow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlin.js.JsAny
+import kotlin.random.Random
 
-// Warm Obsidian Monograph palette
-private val Obsidian950 = Color(0xFF0E0E0D)
-private val Obsidian900 = Color(0xFF161614)
-private val Graphite850 = Color(0xFF1E2228)
-private val Bone100 = Color(0xFFF2EFE9)
-private val Bone300 = Color(0xFFB8B3AA)
-private val Bone500 = Color(0xFF8F8A81)
-private val Rule800 = Color(0xFF2B2A26)
-private val Rule700 = Color(0xFF3E3C36)
+// Warm Obsidian Monograph + Bento Design Tokens (WCAG >= 4.5:1)
+private val Obsidian950 = Color(0xFF0B0B0A)
+private val Obsidian900 = Color(0xFF141413)
+private val Obsidian850 = Color(0xFF1A1B1F)
+private val Graphite800 = Color(0xFF22252C)
+private val Bone100 = Color(0xFFF4F1EB)
+private val Bone300 = Color(0xFFC2BDB3)
+private val Bone500 = Color(0xFF948F86)
+private val Rule800 = Color(0xFF282723)
+private val Rule700 = Color(0xFF3A3832)
 private val Steel400 = Color(0xFF7BA4D9)
+private val SteelSoft = Color(0xFF1C2736)
 private val Sage400 = Color(0xFF7FB38A)
+private val SageSoft = Color(0xFF18281C)
 private val Amber400 = Color(0xFFD4A359)
-private val Coral400 = Color(0xFFD47A6A)
+private val AmberSoft = Color(0xFF2B2214)
+private val Coral400 = Color(0xFFE07A6A)
+private val CoralSoft = Color(0xFF2D1816)
 
-private val json = Json { ignoreUnknownKeys = true }
+private val BentoShape = RoundedCornerShape(10.dp)
+private val PillShape = RoundedCornerShape(6.dp)
+private val Mono = FontFamily.Monospace
+
+private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+private enum class NavTab(val label: String) {
+    OVERVIEW("Overview"),
+    TRACES("Traces"),
+    SETTINGS("Settings & Playground"),
+}
+
+private val ALL_TYPES = listOf(
+    "AGENT_STEP", "LLM_CALL", "HTTP_REQUEST", "TOOL_CALL", "STREAM_CHUNK", "ERROR", "CUSTOM",
+)
+private val ALL_STATUSES = listOf("OK", "ERROR", "CANCELLED")
 
 @Serializable
 data class WebTraceEvent(
@@ -93,6 +120,7 @@ data class WebStatsSummary(
     val totalCompletionTokens: Int = 0,
     val totalCostUsd: Double = 0.0,
     val activeTraces: Int = 0,
+    val byType: Map<String, Int> = emptyMap(),
 )
 
 @Serializable
@@ -110,11 +138,51 @@ private fun fetchText(url: String, method: String = "GET", onResult: (String?) -
     """
 )
 
+private fun postJson(url: String, body: String, onResult: (Int) -> Unit): Unit = js(
+    """
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body
+    })
+      .then(r => onResult(r.status))
+      .catch(() => onResult(0))
+    """
+)
+
+private fun nowMs(): Long = js("Date.now()")
+
+private fun randomHex(len: Int): String = buildString {
+    val chars = "0123456789abcdef"
+    repeat(len) { append(chars[Random.nextInt(chars.length)]) }
+}
+
 private fun formatUsd(v: Double): String {
     val scaled = (v * 10000).toInt()
     val whole = scaled / 10000
     val frac = (scaled % 10000).toString().padStart(4, '0')
     return "$$whole.$frac"
+}
+
+private fun statusColor(status: String): Color = when (status) {
+    "ERROR" -> Coral400
+    "CANCELLED" -> Amber400
+    else -> Sage400
+}
+
+private fun statusBg(status: String): Color = when (status) {
+    "ERROR" -> CoralSoft
+    "CANCELLED" -> AmberSoft
+    else -> SageSoft
+}
+
+private fun typeColor(type: String): Color = when (type) {
+    "LLM_CALL" -> Steel400
+    "HTTP_REQUEST" -> Sage400
+    "TOOL_CALL" -> Amber400
+    "ERROR" -> Coral400
+    "AGENT_STEP" -> Bone100
+    else -> Bone300
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -137,11 +205,15 @@ fun main() {
 @Composable
 fun KelemetryDashboardApp() {
     val scope = rememberCoroutineScope()
+    var activeTab by remember { mutableStateOf(NavTab.OVERVIEW) }
     var snapshot by remember { mutableStateOf(WebEventsSnapshot()) }
     var connected by remember { mutableStateOf(false) }
+    var refreshMs by remember { mutableIntStateOf(1500) }
     var query by remember { mutableStateOf("") }
+    var typeFilter by remember { mutableStateOf("ALL") }
     var statusFilter by remember { mutableStateOf("ALL") }
     var expandedId by remember { mutableStateOf<String?>(null) }
+    var feedbackBanner by remember { mutableStateOf<String?>(null) }
 
     fun refresh() {
         fetchText("/api/events") { body ->
@@ -157,23 +229,47 @@ fun KelemetryDashboardApp() {
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
+    fun emitEvent(event: WebTraceEvent, label: String = event.name) {
+        val body = json.encodeToString(event)
+        postJson("/api/events", body) { code ->
+            feedbackBanner = if (code in 200..299) {
+                "Emitted '$label' (HTTP $code)"
+            } else {
+                "Failed to emit '$label' (HTTP $code)"
+            }
             refresh()
-            delay(1500)
         }
     }
 
-    val filtered = remember(snapshot.events, query, statusFilter) {
+    fun clearAll() {
+        fetchText("/api/clear", method = "POST") { res ->
+            feedbackBanner = if (res != null) "Buffer cleared (HTTP 200)" else "Clear failed"
+            expandedId = null
+            refresh()
+        }
+    }
+
+    LaunchedEffect(refreshMs) {
+        refresh()
+        if (refreshMs > 0) {
+            while (true) {
+                delay(refreshMs.toLong())
+                refresh()
+            }
+        }
+    }
+
+    val filtered = remember(snapshot.events, query, typeFilter, statusFilter) {
         val q = query.trim().lowercase()
         snapshot.events.filter { ev ->
+            val okType = typeFilter == "ALL" || ev.type == typeFilter
             val okStatus = statusFilter == "ALL" || ev.status == statusFilter
             val okQuery = q.isEmpty() ||
                 ev.name.lowercase().contains(q) ||
                 ev.type.lowercase().contains(q) ||
                 ev.traceId.lowercase().contains(q) ||
                 (ev.error?.lowercase()?.contains(q) == true)
-            okStatus && okQuery
+            okType && okStatus && okQuery
         }
     }
 
@@ -181,213 +277,541 @@ fun KelemetryDashboardApp() {
         modifier = Modifier
             .fillMaxSize()
             .background(Obsidian950)
-            .padding(horizontal = 32.dp, vertical = 24.dp),
+            .padding(horizontal = 24.dp, vertical = 18.dp),
     ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Column {
+        // Top Navigation Bar
+        TopBar(
+            activeTab = activeTab,
+            onTab = { activeTab = it },
+            connected = connected,
+            refreshMs = refreshMs,
+            onRefresh = { refresh() },
+            onClear = { clearAll() },
+        )
+
+        if (feedbackBanner != null) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SteelSoft, PillShape)
+                    .border(1.dp, Steel400.copy(alpha = 0.45f), PillShape)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(feedbackBanner ?: "", color = Bone100, fontSize = 11.5.sp, fontFamily = Mono)
                 Text(
-                    "IO.KELEMETRY · COMPOSE WEB WASM",
+                    "DISMISS",
                     color = Steel400,
                     fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Kelemetry Telemetry Dashboard",
-                    color = Bone100,
-                    fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = Mono,
+                    modifier = Modifier.clickable { feedbackBanner = null },
                 )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        when (activeTab) {
+            NavTab.OVERVIEW -> OverviewBento(
+                snapshot = snapshot,
+                expandedId = expandedId,
+                onToggleExpand = { id -> expandedId = if (expandedId == id) null else id },
+                onSelectType = { t ->
+                    typeFilter = t
+                    activeTab = NavTab.TRACES
+                },
+                onOpenPlayground = { activeTab = NavTab.SETTINGS },
+            )
+            NavTab.TRACES -> TracesExplorer(
+                events = filtered,
+                query = query,
+                onQuery = { query = it },
+                typeFilter = typeFilter,
+                onTypeFilter = { typeFilter = it },
+                statusFilter = statusFilter,
+                onStatusFilter = { statusFilter = it },
+                expandedId = expandedId,
+                onToggleExpand = { id -> expandedId = if (expandedId == id) null else id },
+            )
+            NavTab.SETTINGS -> SettingsAndPlayground(
+                refreshMs = refreshMs,
+                onRefreshMs = { refreshMs = it },
+                connected = connected,
+                totalEvents = snapshot.stats.totalEvents,
+                onEmitEvent = { ev, lbl -> emitEvent(ev, lbl) },
+                onSimulateAgentTrace = {
+                    scope.launch {
+                        val tid = randomHex(16)
+                        val rootId = randomHex(10)
+                        emitEvent(
+                            WebTraceEvent(
+                                id = randomHex(12), traceId = tid, spanId = rootId,
+                                type = "AGENT_STEP", name = "agent.run:playground_query",
+                                status = "OK", startMs = nowMs(), durationMs = 1180,
+                                attributes = mapOf("source" to "playground"),
+                            ),
+                            "agent trace",
+                        )
+                        emitEvent(
+                            WebTraceEvent(
+                                id = randomHex(12), traceId = tid, spanId = randomHex(10), parentSpanId = rootId,
+                                type = "HTTP_REQUEST", name = "POST /v1/chat/completions",
+                                status = "OK", startMs = nowMs(), durationMs = 195,
+                                attributes = mapOf("status" to "200", "stream" to "sse"),
+                            ),
+                            "http request",
+                        )
+                        emitEvent(
+                            WebTraceEvent(
+                                id = randomHex(12), traceId = tid, spanId = randomHex(10), parentSpanId = rootId,
+                                type = "LLM_CALL", name = "llm:gpt-4o-mini",
+                                status = "OK", startMs = nowMs(), durationMs = 890,
+                                promptTokens = 310, completionTokens = 148, costUsd = 0.0009,
+                                attributes = mapOf("model" to "gpt-4o-mini", "source" to "playground"),
+                            ),
+                            "llm call",
+                        )
+                        emitEvent(
+                            WebTraceEvent(
+                                id = randomHex(12), traceId = tid, spanId = randomHex(10), parentSpanId = rootId,
+                                type = "TOOL_CALL", name = "tool:search_index",
+                                status = "OK", startMs = nowMs(), durationMs = 42,
+                                attributes = mapOf("hits" to "5"),
+                            ),
+                            "tool call",
+                        )
+                    }
+                },
+                onSimulateRateLimit = {
+                    val tid = randomHex(16)
+                    emitEvent(
+                        WebTraceEvent(
+                            id = randomHex(12), traceId = tid, spanId = randomHex(10),
+                            type = "LLM_CALL", name = "llm:gpt-4o-mini",
+                            level = "ERROR", status = "ERROR", startMs = nowMs(), durationMs = 118,
+                            promptTokens = 240, completionTokens = 0,
+                            error = "HTTP 429: Retry-After=2s",
+                            attributes = mapOf("source" to "playground"),
+                        ),
+                        "429 error",
+                    )
+                },
+                onBurst = {
+                    scope.launch {
+                        val tid = randomHex(16)
+                        repeat(10) { idx ->
+                            val isErr = idx == 4 || idx == 8
+                            val typ = ALL_TYPES[idx % 5]
+                            emitEvent(
+                                WebTraceEvent(
+                                    id = randomHex(12), traceId = tid, spanId = randomHex(10),
+                                    type = typ, name = "burst:$typ #$idx",
+                                    level = if (isErr) "ERROR" else "INFO",
+                                    status = if (isErr) "ERROR" else "OK",
+                                    startMs = nowMs(),
+                                    durationMs = Random.nextLong(25, 950),
+                                    promptTokens = if (typ == "LLM_CALL") Random.nextInt(80, 420) else 0,
+                                    completionTokens = if (typ == "LLM_CALL") Random.nextInt(40, 260) else 0,
+                                    costUsd = if (typ == "LLM_CALL") Random.nextDouble(0.0002, 0.0025) else 0.0,
+                                    error = if (isErr) "Simulated timeout on burst #$idx" else null,
+                                    attributes = mapOf("batch" to "burst-10"),
+                                ),
+                                "burst #${idx + 1}",
+                            )
+                        }
+                    }
+                },
+                onClear = { clearAll() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopBar(
+    activeTab: NavTab,
+    onTab: (NavTab) -> Unit,
+    connected: Boolean,
+    refreshMs: Int,
+    onRefresh: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column {
+                Text("KELEMETRY", color = Bone100, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
+                Text("AI TELEMETRY · COMPOSE WASM", color = Steel400, fontSize = 9.5.sp, fontFamily = Mono)
             }
             Row(
                 modifier = Modifier
-                    .background(Obsidian900)
-                    .border(1.dp, Rule700)
+                    .background(Obsidian900, PillShape)
+                    .border(1.dp, Rule800, PillShape)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                NavTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
+                    Text(
+                        tab.label,
+                        color = if (selected) Obsidian950 else Bone300,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontFamily = Mono,
+                        modifier = Modifier
+                            .background(if (selected) Steel400 else Color.Transparent, RoundedCornerShape(4.dp))
+                            .clickable { onTab(tab) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallActionBtn("Refresh", Bone300, onRefresh)
+            SmallActionBtn("Clear", Coral400, onClear)
+            Row(
+                modifier = Modifier
+                    .background(if (connected) SageSoft else AmberSoft, PillShape)
+                    .border(1.dp, if (connected) Sage400.copy(alpha = 0.5f) else Amber400.copy(alpha = 0.5f), PillShape)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (connected) Sage400 else Amber400)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (connected) "live" else "connecting",
-                    color = if (connected) Sage400 else Amber400,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
+                Box(Modifier.size(6.dp).clip(CircleShape).background(if (connected) Sage400 else Amber400))
+                Spacer(Modifier.width(7.dp))
+                val label = when {
+                    !connected -> "OFFLINE"
+                    refreshMs == 0 -> "PAUSED"
+                    else -> "LIVE ${refreshMs}ms"
+                }
+                Text(label, color = if (connected) Sage400 else Amber400, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
             }
         }
+    }
+}
 
-        Spacer(Modifier.height(16.dp))
-        HorizontalDivider(color = Rule800)
-        Spacer(Modifier.height(18.dp))
+@Composable
+private fun OverviewBento(
+    snapshot: WebEventsSnapshot,
+    expandedId: String?,
+    onToggleExpand: (String) -> Unit,
+    onSelectType: (String) -> Unit,
+    onOpenPlayground: () -> Unit,
+) {
+    val s = snapshot.stats
+    val okCount = snapshot.events.count { it.status == "OK" }
+    val cancelCount = snapshot.events.count { it.status == "CANCELLED" }
+    val errCount = s.errorCount
+    val total = s.totalEvents.coerceAtLeast(1)
 
-        // KPI Row
-        val s = snapshot.stats
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            KpiCard("TOTAL ACTIONS", s.totalEvents.toString(), "${s.activeTraces} traces", Modifier.weight(1f))
-            KpiCard("ERROR RATE", "${s.errorRatePct}%", "${s.errorCount} errors", Modifier.weight(1f))
-            KpiCard("AVG LATENCY", "${s.avgDurationMs}ms", "p95 ${s.p95DurationMs}ms", Modifier.weight(1f))
-            KpiCard(
-                "TOTAL TOKENS",
-                (s.totalPromptTokens + s.totalCompletionTokens).toString(),
-                "${s.totalPromptTokens} in / ${s.totalCompletionTokens} out",
-                Modifier.weight(1f),
-            )
-            KpiCard("EST. COST", formatUsd(s.totalCostUsd), "USD tracked", Modifier.weight(1f))
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // Filter bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Filter by action, type, traceId, or error…", fontFamily = FontFamily.Monospace, fontSize = 12.sp) },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            listOf("ALL", "OK", "ERROR", "CANCELLED").forEach { st ->
-                val active = statusFilter == st
-                Text(
-                    st,
-                    color = if (active) Obsidian950 else Bone300,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .background(if (active) Steel400 else Obsidian900)
-                        .border(1.dp, if (active) Steel400 else Rule700)
-                        .clickable { statusFilter = st }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                )
-            }
-            Button(
-                onClick = { refresh() },
-                colors = ButtonDefaults.buttonColors(containerColor = Obsidian900, contentColor = Bone100),
-            ) {
-                Text("Refresh", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-            }
-            Button(
-                onClick = {
-                    scope.launch {
-                        fetchText("/api/clear", method = "POST") { refresh() }
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Bento Row 1: Hero Health (2x) | Latency + Sparkline (1x) | Tokens & Cost (1x)
+        Row(modifier = Modifier.fillMaxWidth().height(158.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            // Hero Card: Total Actions + Health Ratio Bar
+            BentoCard(modifier = Modifier.weight(2f).fillMaxHeight()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                    Column {
+                        Text("SYSTEM TELEMETRY", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(s.totalEvents.toString(), color = Bone100, fontSize = 36.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
+                            Text("actions across ${s.activeTraces} traces", color = Bone500, fontSize = 12.sp, fontFamily = Mono, modifier = Modifier.padding(bottom = 6.dp))
+                        }
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Obsidian900, contentColor = Coral400),
-            ) {
-                Text("Clear", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                    SmallActionBtn("Open Playground ->", Steel400, onOpenPlayground)
+                }
+                Spacer(Modifier.weight(1f))
+                // Proportional stacked health bar
+                Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Obsidian950)) {
+                    if (okCount > 0) Box(Modifier.weight(okCount.toFloat()).fillMaxHeight().background(Sage400))
+                    if (cancelCount > 0) Box(Modifier.weight(cancelCount.toFloat()).fillMaxHeight().background(Amber400))
+                    if (errCount > 0) Box(Modifier.weight(errCount.toFloat()).fillMaxHeight().background(Coral400))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    LegendDot("OK $okCount", Sage400)
+                    LegendDot("ERR $errCount (${s.errorRatePct}%)", Coral400)
+                    LegendDot("CANCEL $cancelCount", Amber400)
+                }
             }
-        }
 
-        Spacer(Modifier.height(14.dp))
-
-        // Event Table Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Obsidian900)
-                .border(1.dp, Rule800)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-        ) {
-            TableHeader("TYPE", Modifier.width(130.dp))
-            TableHeader("ACTION / SPAN", Modifier.weight(1f))
-            TableHeader("STATUS", Modifier.width(96.dp))
-            TableHeader("DURATION", Modifier.width(90.dp))
-            TableHeader("TOKENS", Modifier.width(90.dp))
-            TableHeader("TRACE", Modifier.width(96.dp))
-        }
-
-        // Scrollable event list
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .background(Obsidian900)
-                .border(1.dp, Rule800),
-        ) {
-            if (filtered.isEmpty()) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text("Waiting for telemetry events…", color = Bone500, fontFamily = FontFamily.Monospace)
+            // Latency Card + Bar Sparkline
+            BentoCard(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("LATENCY", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                    Text("p95 ${s.p95DurationMs}ms", color = Amber400, fontSize = 10.sp, fontFamily = Mono)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("${s.avgDurationMs}ms", color = Bone100, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
+                Spacer(Modifier.weight(1f))
+                // Mini latency sparkline bars (last 18 events)
+                val recent = snapshot.events.take(18).reversed()
+                val maxDur = (recent.maxOfOrNull { it.durationMs } ?: 1L).coerceAtLeast(1L)
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    recent.forEach { ev ->
+                        val frac = (ev.durationMs.toFloat() / maxDur.toFloat()).coerceIn(0.12f, 1f)
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(frac)
+                                .background(statusColor(ev.status), RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
+                        )
                     }
                 }
             }
-            items(filtered, key = { it.id }) { ev ->
-                val expanded = expandedId == ev.id
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(if (expanded) Graphite850 else Obsidian900)
-                        .clickable { expandedId = if (expanded) null else ev.id },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(ev.type, color = Steel400, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(130.dp))
-                        Text(
-                            ev.name + (ev.error?.let { " — $it" } ?: ""),
-                            color = if (ev.error != null) Coral400 else Bone100,
-                            fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.weight(1f),
-                        )
-                        val stColor = when (ev.status) {
-                            "ERROR" -> Coral400
-                            "CANCELLED" -> Amber400
-                            else -> Sage400
-                        }
-                        Text(ev.status, color = stColor, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(96.dp))
-                        Text("${ev.durationMs}ms", color = Bone300, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(90.dp))
-                        val tok = ev.promptTokens + ev.completionTokens
-                        Text(if (tok > 0) tok.toString() else "-", color = Bone300, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(90.dp))
-                        Text(ev.traceId.take(8), color = Bone500, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(96.dp))
+
+            // Tokens & Cost Card
+            BentoCard(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Text("TOKENS & COST", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                Spacer(Modifier.height(6.dp))
+                Text(formatUsd(s.totalCostUsd), color = Bone100, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
+                Spacer(Modifier.weight(1f))
+                val totalTok = (s.totalPromptTokens + s.totalCompletionTokens).coerceAtLeast(1)
+                Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Obsidian950)) {
+                    if (s.totalPromptTokens > 0) Box(Modifier.weight(s.totalPromptTokens.toFloat()).fillMaxHeight().background(Steel400))
+                    if (s.totalCompletionTokens > 0) Box(Modifier.weight(s.totalCompletionTokens.toFloat()).fillMaxHeight().background(Sage400))
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "${s.totalPromptTokens + s.totalCompletionTokens} tok  (${s.totalPromptTokens} in / ${s.totalCompletionTokens} out)",
+                    color = Bone500,
+                    fontSize = 10.sp,
+                    fontFamily = Mono,
+                )
+            }
+        }
+
+        // Bento Row 2: Type Breakdown (1x) | Live Event Stream (2x)
+        Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            BentoCard(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Text("BY EVENT TYPE", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                Text("Click any type to filter traces", color = Bone500.copy(alpha = 0.7f), fontSize = 10.sp, fontFamily = Mono)
+                Spacer(Modifier.height(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    val entries = s.byType.entries.sortedByDescending { it.value }
+                    if (entries.isEmpty()) {
+                        Text("No events yet", color = Bone500, fontSize = 11.5.sp, fontFamily = Mono)
                     }
-                    if (expanded) {
+                    entries.forEach { (typ, count) ->
+                        val frac = (count.toFloat() / total.toFloat()).coerceIn(0.05f, 1f)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Obsidian950)
-                                .padding(12.dp),
+                                .clickable { onSelectType(typ) }
+                                .padding(vertical = 2.dp),
                         ) {
-                            Text(
-                                "spanId=${ev.spanId}  parent=${ev.parentSpanId ?: "root"}  level=${ev.level}  cost=${formatUsd(ev.costUsd)}",
-                                color = Bone300,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                            if (ev.attributes.isNotEmpty()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "attributes=${ev.attributes}",
-                                    color = Bone500,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(typ, color = typeColor(typ), fontSize = 11.sp, fontFamily = Mono)
+                                Text(count.toString(), color = Bone300, fontSize = 11.sp, fontFamily = Mono)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Box(Modifier.fillMaxWidth().height(6.dp).background(Obsidian950, RoundedCornerShape(3.dp))) {
+                                Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(typeColor(typ), RoundedCornerShape(3.dp)))
                             }
                         }
                     }
-                    HorizontalDivider(color = Rule800)
+                }
+            }
+
+            BentoCard(modifier = Modifier.weight(2f).fillMaxHeight()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("RECENT ACTIONS & SPANS", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                    Text("${snapshot.events.size} buffered", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                }
+                Spacer(Modifier.height(10.dp))
+                EventList(snapshot.events.take(40), expandedId, onToggleExpand)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TracesExplorer(
+    events: List<WebTraceEvent>,
+    query: String,
+    onQuery: (String) -> Unit,
+    typeFilter: String,
+    onTypeFilter: (String) -> Unit,
+    statusFilter: String,
+    onStatusFilter: (String) -> Unit,
+    expandedId: String?,
+    onToggleExpand: (String) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BentoCard(modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQuery,
+                placeholder = { Text("Search action, traceId, type, or error…", color = Bone500, fontFamily = Mono, fontSize = 12.sp) },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Steel400,
+                    unfocusedBorderColor = Rule700,
+                    focusedTextColor = Bone100,
+                    unfocusedTextColor = Bone100,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                (listOf("ALL") + ALL_STATUSES).forEach { st ->
+                    FilterChip(st, statusFilter == st, if (st == "ALL") Steel400 else statusColor(st)) { onStatusFilter(st) }
+                }
+                Spacer(Modifier.width(10.dp))
+                (listOf("ALL") + ALL_TYPES).forEach { typ ->
+                    FilterChip(typ, typeFilter == typ, if (typ == "ALL") Steel400 else typeColor(typ)) { onTypeFilter(typ) }
+                }
+            }
+        }
+
+        BentoCard(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("MATCHING EVENTS (${events.size})", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                Text("Click a row to inspect span details", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+            }
+            Spacer(Modifier.height(10.dp))
+            EventList(events, expandedId, onToggleExpand)
+        }
+    }
+}
+
+@Composable
+private fun SettingsAndPlayground(
+    refreshMs: Int,
+    onRefreshMs: (Int) -> Unit,
+    connected: Boolean,
+    totalEvents: Int,
+    onEmitEvent: (WebTraceEvent, String) -> Unit,
+    onSimulateAgentTrace: () -> Unit,
+    onSimulateRateLimit: () -> Unit,
+    onBurst: () -> Unit,
+    onClear: () -> Unit,
+) {
+    var name by remember { mutableStateOf("llm:gpt-4o-mini") }
+    var traceId by remember { mutableStateOf(randomHex(16)) }
+    var type by remember { mutableStateOf("LLM_CALL") }
+    var status by remember { mutableStateOf("OK") }
+    var durationStr by remember { mutableStateOf("320") }
+    var promptTokStr by remember { mutableStateOf("180") }
+    var compTokStr by remember { mutableStateOf("92") }
+    var errorText by remember { mutableStateOf("") }
+
+    Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Left: Interactive Event Playground
+        BentoCard(modifier = Modifier.weight(1.45f).fillMaxHeight()) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("EVENT PLAYGROUND", color = Steel400, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
+                Text("Emit real telemetry events directly to POST /api/events to test the live dashboard.", color = Bone500, fontSize = 11.sp, fontFamily = Mono)
+
+                // Quick scenarios
+                Text("ONE-CLICK SCENARIOS", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallActionBtn("Simulate Agent Trace (4 spans)", Sage400, onSimulateAgentTrace)
+                    SmallActionBtn("Simulate 429 Rate Limit", Coral400, onSimulateRateLimit)
+                    SmallActionBtn("Burst 10 Events", Amber400, onBurst)
+                }
+
+                HorizontalDivider(color = Rule800)
+                Text("CUSTOM EVENT BUILDER", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FieldBox("Action Name", name, { name = it }, Modifier.weight(1f))
+                    FieldBox("Trace ID", traceId, { traceId = it }, Modifier.weight(1f))
+                }
+
+                Text("Event Type", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ALL_TYPES.forEach { t -> FilterChip(t, type == t, typeColor(t)) { type = t } }
+                }
+
+                Text("Status", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ALL_STATUSES.forEach { st -> FilterChip(st, status == st, statusColor(st)) { status = st } }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FieldBox("Duration (ms)", durationStr, { durationStr = it }, Modifier.weight(1f))
+                    FieldBox("Prompt Tokens", promptTokStr, { promptTokStr = it }, Modifier.weight(1f))
+                    FieldBox("Completion Tokens", compTokStr, { compTokStr = it }, Modifier.weight(1f))
+                }
+
+                FieldBox("Error message (optional)", errorText, { errorText = it }, Modifier.fillMaxWidth())
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .background(Steel400, PillShape)
+                            .clickable {
+                                val pTok = promptTokStr.toIntOrNull() ?: 0
+                                val cTok = compTokStr.toIntOrNull() ?: 0
+                                val ev = WebTraceEvent(
+                                    id = randomHex(12),
+                                    traceId = traceId.ifBlank { randomHex(16) },
+                                    spanId = randomHex(10),
+                                    type = type,
+                                    name = name.ifBlank { "custom:event" },
+                                    level = if (status == "ERROR") "ERROR" else "INFO",
+                                    status = status,
+                                    startMs = nowMs(),
+                                    durationMs = durationStr.toLongOrNull() ?: 0L,
+                                    promptTokens = pTok,
+                                    completionTokens = cTok,
+                                    costUsd = (pTok + cTok) * 0.000002,
+                                    error = errorText.ifBlank { null },
+                                    attributes = mapOf("source" to "settings-playground"),
+                                )
+                                onEmitEvent(ev, ev.name)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text("Emit Event ->", color = Obsidian950, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
+                    }
+                    SmallActionBtn("New Trace ID", Bone300) { traceId = randomHex(16) }
+                }
+            }
+        }
+
+        // Right: Dashboard Settings
+        BentoCard(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("DASHBOARD SETTINGS", color = Steel400, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("AUTO-REFRESH INTERVAL", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(500 to "500ms", 1500 to "1.5s", 3000 to "3s", 0 to "Paused").forEach { (ms, lbl) ->
+                            FilterChip(lbl, refreshMs == ms, Steel400) { onRefreshMs(ms) }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = Rule800)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("CONNECTION & BUFFER", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                    Text("Endpoint: /api/events (proxied to Kelemetry JVM)", color = Bone300, fontSize = 11.sp, fontFamily = Mono)
+                    Text("Status: ${if (connected) "Connected" else "Offline"}", color = if (connected) Sage400 else Coral400, fontSize = 11.sp, fontFamily = Mono)
+                    Text("Buffered events: $totalEvents / 500", color = Bone300, fontSize = 11.sp, fontFamily = Mono)
+                }
+
+                HorizontalDivider(color = Rule800)
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("MAINTENANCE", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                    SmallActionBtn("Clear In-Memory Ring Buffer", Coral400, onClear)
                 }
             }
         }
@@ -395,22 +819,142 @@ fun KelemetryDashboardApp() {
 }
 
 @Composable
-private fun KpiCard(label: String, value: String, sub: String, modifier: Modifier) {
-    Column(
-        modifier = modifier
-            .background(Obsidian900)
-            .border(1.dp, Rule800)
-            .padding(14.dp),
-    ) {
-        Text(label, color = Bone500, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-        Spacer(Modifier.height(4.dp))
-        Text(value, color = Bone100, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-        Spacer(Modifier.height(2.dp))
-        Text(sub, color = Bone500, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+private fun EventList(
+    events: List<WebTraceEvent>,
+    expandedId: String?,
+    onToggleExpand: (String) -> Unit,
+) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        if (events.isEmpty()) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text("No events match. Emit one from Settings & Playground.", color = Bone500, fontSize = 11.5.sp, fontFamily = Mono)
+                }
+            }
+        }
+        items(events, key = { it.id }) { ev ->
+            val expanded = expandedId == ev.id
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (expanded) Graphite800 else Color.Transparent, RoundedCornerShape(6.dp))
+                    .clickable { onToggleExpand(ev.id) }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(statusColor(ev.status)))
+                    Text(ev.type, color = typeColor(ev.type), fontSize = 10.5.sp, fontFamily = Mono, modifier = Modifier.width(106.dp))
+                    Text(
+                        ev.name + (ev.error?.let { " — $it" } ?: ""),
+                        color = if (ev.error != null) Coral400 else Bone100,
+                        fontSize = 11.5.sp,
+                        fontFamily = Mono,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        ev.status,
+                        color = statusColor(ev.status),
+                        fontSize = 9.5.sp,
+                        fontFamily = Mono,
+                        modifier = Modifier
+                            .background(statusBg(ev.status), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                    Text("${ev.durationMs}ms", color = Bone300, fontSize = 11.sp, fontFamily = Mono, modifier = Modifier.width(64.dp))
+                    Text(ev.traceId.take(8), color = Bone500, fontSize = 10.5.sp, fontFamily = Mono, modifier = Modifier.width(72.dp))
+                }
+                if (expanded) {
+                    Spacer(Modifier.height(6.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Obsidian950, RoundedCornerShape(6.dp))
+                            .border(1.dp, Rule800, RoundedCornerShape(6.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text("spanId=${ev.spanId}  parent=${ev.parentSpanId ?: "root"}  level=${ev.level}", color = Bone300, fontSize = 10.5.sp, fontFamily = Mono)
+                        Text("tokens=${ev.promptTokens} in / ${ev.completionTokens} out  cost=${formatUsd(ev.costUsd)}", color = Bone300, fontSize = 10.5.sp, fontFamily = Mono)
+                        if (ev.attributes.isNotEmpty()) {
+                            Text("attributes=${ev.attributes}", color = Bone500, fontSize = 10.5.sp, fontFamily = Mono)
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color = Rule800)
+        }
     }
 }
 
 @Composable
-private fun TableHeader(text: String, modifier: Modifier) {
-    Text(text, color = Bone500, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = modifier)
+private fun BentoCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(
+        modifier = modifier
+            .background(Obsidian900, BentoShape)
+            .border(1.dp, Rule800, BentoShape)
+            .padding(16.dp),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun LegendDot(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        Text(label, color = Bone300, fontSize = 10.5.sp, fontFamily = Mono)
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (selected) Obsidian950 else Bone300,
+        fontSize = 10.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        fontFamily = Mono,
+        modifier = Modifier
+            .background(if (selected) accent else Obsidian850, PillShape)
+            .border(1.dp, if (selected) accent else Rule700, PillShape)
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun SmallActionBtn(label: String, accent: Color, onClick: () -> Unit) {
+    Text(
+        label,
+        color = accent,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Medium,
+        fontFamily = Mono,
+        modifier = Modifier
+            .background(Obsidian850, PillShape)
+            .border(1.dp, Rule700, PillShape)
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun FieldBox(label: String, value: String, onValue: (String) -> Unit, modifier: Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValue,
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Steel400,
+                unfocusedBorderColor = Rule700,
+                focusedTextColor = Bone100,
+                unfocusedTextColor = Bone100,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }

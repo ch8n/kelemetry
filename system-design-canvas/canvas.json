@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "artboards": [
+    {
+      "id": "01-observability-architecture-sinks",
+      "name": "01 — Observability Architecture & Sinks",
+      "width": 1400,
+      "createdAt": 1798822620421,
+      "row": "Architecture"
+    },
+    {
+      "id": "02-trace-span-action-lifecycle",
+      "name": "02 — Trace, Span & Action Lifecycle",
+      "width": 1400,
+      "column": 2,
+      "createdAt": 1798822620700,
+      "row": "Architecture"
+    },
+    {
+      "id": "03-live-dashboard-api-controls",
+      "name": "03 — Live Dashboard API & Controls",
+      "width": 1400,
+      "createdAt": 1798822620964,
+      "row": "Dashboard"
+    }
+  ]
+}

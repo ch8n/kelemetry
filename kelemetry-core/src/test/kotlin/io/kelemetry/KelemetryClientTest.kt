@@ -1,0 +1,80 @@
+package io.kelemetry
+
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class KelemetryClientTest {
+
+    @Test
+    fun `ring buffer evicts oldest events beyond capacity`() {
+        val ring = InMemoryRingBufferSink(capacity = 3)
+        val client = KelemetryClient(bufferSink = ring, sinks = emptyList())
+
+        repeat(5) { i -> client.logAction(name = "step-$i") }
+
+        assertEquals(listOf("step-4", "step-3", "step-2"), client.snapshot().events.map { it.name })
+    }
+
+    @Test
+    fun `withSpan links parent and child spans and captures errors`() {
+        val client = KelemetryClient(sinks = emptyList())
+        val traceId = client.newTraceId()
+
+        assertFailsWith<IllegalArgumentException> {
+            client.withSpan("parent", traceId = traceId) { parent ->
+                client.withSpan("child-ok", type = EventType.TOOL_CALL, traceId = traceId, parentSpanId = parent.spanId) {
+                    "ok"
+                }
+                throw IllegalArgumentException("bad input")
+            }
+        }
+
+        val events = client.snapshot().events
+        val parent = events.first { it.name == "parent" }
+        val child = events.first { it.name == "child-ok" }
+        assertEquals(EventStatus.ERROR, parent.status)
+        assertEquals(EventStatus.OK, child.status)
+        assertEquals(parent.spanId, child.parentSpanId)
+    }
+
+    @Test
+    fun `jsonl sink persists one valid JSON object per line`() {
+        val tmp = Files.createTempFile("kelemetry-", ".jsonl").toFile()
+        try {
+            val client = KelemetryClient(sinks = listOf(JsonlFileSink(tmp)))
+            client.logAction("one", EventType.CUSTOM)
+            client.logAction("two", EventType.HTTP_REQUEST)
+
+            val lines = tmp.readLines().filter { it.isNotBlank() }
+            assertEquals(2, lines.size)
+            assertTrue(lines[0].contains("\"name\":\"one\""))
+            assertTrue(lines[1].contains("\"type\":\"HTTP_REQUEST\""))
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `dashboard server serves events snapshot and accepts POST ingest`() {
+        val client = KelemetryClient(sinks = emptyList())
+        DashboardServer(client, port = 0, staticDir = null).start().use { server ->
+            val conn = URL("${server.url}/api/events").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.use {
+                it.write("""{"traceId":"t1","type":"TOOL_CALL","name":"ping","durationMs":42}""".toByteArray())
+            }
+            assertEquals(202, conn.responseCode)
+
+            val body = URL("${server.url}/api/events").readText()
+            assertTrue(body.contains("\"name\":\"ping\""))
+            assertTrue(body.contains("\"totalEvents\":1"))
+        }
+    }
+}

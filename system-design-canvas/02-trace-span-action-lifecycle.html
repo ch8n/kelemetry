@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Trace, Span & Action Lifecycle</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --obsidian-950: #0E0E0D;
+    --obsidian-900: #161614;
+    --graphite-850: #1E2228;
+    --bone-100: #F2EFE9;
+    --bone-300: #B8B3AA;
+    --bone-400: #A39E94;
+    --bone-500: #8F8A81;
+    --rule-800: #2B2A26;
+    --rule-700: #3E3C36;
+    --steel-400: #7BA4D9;
+    --steel-soft: rgba(123, 164, 217, 0.11);
+    --sage-400: #7FB38A;
+    --sage-soft: rgba(127, 179, 138, 0.11);
+    --amber-400: #D4A359;
+    --amber-soft: rgba(212, 163, 89, 0.11);
+    --coral-400: #D47A6A;
+    --coral-soft: rgba(212, 122, 106, 0.11);
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--obsidian-950); color: var(--bone-100); font-family: var(--font-mono); font-size: 13px; line-height: 1.55; }
+  .sheet { width: 1400px; background: var(--obsidian-950); padding: 40px 48px 48px; border-top: 2px solid var(--steel-400); }
+  .masthead { display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 20px; border-bottom: 1px solid var(--rule-800); margin-bottom: 28px; }
+  .kicker { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--steel-400); margin-bottom: 6px; }
+  h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; color: var(--bone-100); line-height: 1.2; }
+  .subtitle { margin-top: 6px; font-size: 13px; color: var(--bone-400); max-width: 820px; }
+  .meta-right { text-align: right; font-size: 11px; color: var(--bone-500); line-height: 1.7; }
+  .badge { display: inline-block; padding: 3px 8px; border: 1px solid var(--rule-700); background: var(--obsidian-900); color: var(--bone-300); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 6px; }
+  .section-label { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--bone-500); margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
+  .section-label::after { content: ""; flex: 1; height: 1px; background: var(--rule-800); }
+  .panel { background: var(--obsidian-900); border: 1px solid var(--rule-800); padding: 20px; }
+  .panel-title { font-size: 12px; font-weight: 600; color: var(--bone-100); margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+  .tag { font-size: 10px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 6px; border: 1px solid var(--rule-700); color: var(--bone-300); }
+  .tag-steel { border-color: var(--steel-400); color: var(--steel-400); background: var(--steel-soft); }
+  .tag-sage  { border-color: var(--sage-400); color: var(--sage-400); background: var(--sage-soft); }
+  .tag-amber { border-color: var(--amber-400); color: var(--amber-400); background: var(--amber-soft); }
+  .tag-coral { border-color: var(--coral-400); color: var(--coral-400); background: var(--coral-soft); }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+  .mt-20 { margin-top: 20px; }
+  pre.code { background: var(--obsidian-950); border: 1px solid var(--rule-800); padding: 14px 16px; font-size: 11.5px; line-height: 1.62; color: var(--bone-300); white-space: pre; overflow-x: auto; }
+  .kw { color: var(--steel-400); } .fn { color: var(--bone-100); } .st { color: var(--sage-400); } .cm { color: var(--bone-500); } .ty { color: var(--amber-400); } .er { color: var(--coral-400); }
+  table.spec { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  table.spec th { text-align: left; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bone-500); padding: 8px 10px; border-bottom: 1px solid var(--rule-700); font-weight: 500; }
+  table.spec td { padding: 9px 10px; border-bottom: 1px solid var(--rule-800); color: var(--bone-300); vertical-align: top; }
+  table.spec tr:last-child td { border-bottom: none; }
+  table.spec code { color: var(--bone-100); font-size: 11px; }
+  .footer-bar { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--rule-800); display: flex; justify-content: space-between; font-size: 10.5px; color: var(--bone-500); letter-spacing: 0.04em; }
+  svg text { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <header class="masthead">
+      <div>
+        <div class="kicker">DIAGRAM 02 / 03 &nbsp;·&nbsp; TRACE MODEL</div>
+        <h1>Trace, Span & Action Lifecycle</h1>
+        <p class="subtitle">Parent/child span correlation with automatic timing, error capture, cancellation tracking, and JSONL schema.</p>
+      </div>
+      <div class="meta-right">
+        <div class="badge">Kotlin · SSE · Telemetry</div>
+        <div>agent-from-scratch/kelemetry</div>
+        <div>Zero-Framework Embedded Dashboard</div>
+      </div>
+    </header>
+    
+<div class="section-label">Trace &amp; Parent/Child Span Hierarchy</div>
+<div class="panel">
+  <svg viewBox="0 0 1264 218" width="100%" height="218" xmlns="http://www.w3.org/2000/svg">
+    <text x="20" y="26" fill="#8F8A81" font-size="10">TIMELINE (traceId = 8f3a1c2e9b4011d2) — 1149ms total</text>
+    <line x1="20" y1="38" x2="1244" y2="38" stroke="#2B2A26"/>
+
+    <rect x="20" y="54" width="1210" height="34" fill="#1E2228" stroke="#7BA4D9"/>
+    <text x="34" y="75" fill="#F2EFE9" font-size="11" font-weight="600">AGENT_STEP  agent.run:answer_okhttp_question   (spanId=a1b2c3d4e5 · parent=null · 1149ms · OK)</text>
+
+    <rect x="64" y="100" width="240" height="30" fill="#161614" stroke="#7FB38A"/>
+    <text x="76" y="119" fill="#7FB38A" font-size="10">HTTP_REQUEST  POST /chat/completions · 184ms</text>
+
+    <rect x="190" y="140" width="900" height="30" fill="#161614" stroke="#D4A359"/>
+    <text x="204" y="159" fill="#D4A359" font-size="10">LLM_CALL  llm:gpt-4o-mini · 940ms · 412 in / 168 out · $0.0012</text>
+
+    <rect x="1100" y="180" width="130" height="28" fill="#161614" stroke="#7BA4D9"/>
+    <text x="1110" y="198" fill="#7BA4D9" font-size="9.5">TOOL_CALL · 25ms</text>
+  </svg>
+</div>
+
+<div class="grid-2 mt-20">
+  <div class="panel">
+    <div class="panel-title">Instrumenting Any Action with <code>withSpan</code> <span class="tag tag-steel">KelemetryClient.kt</span></div>
+    <pre class="code"><span class="kw">val</span> traceId = obs.<span class="fn">newTraceId</span>()
+obs.<span class="fn">withSpan</span>(<span class="st">"agent.run:answer"</span>, <span class="ty">EventType.AGENT_STEP</span>, traceId) { root -&gt;
+  obs.<span class="fn">logAction</span>(
+    name = <span class="st">"POST /v1/chat/completions"</span>,
+    type = <span class="ty">EventType.HTTP_REQUEST</span>,
+    traceId = traceId,
+    parentSpanId = root.spanId,
+    durationMs = <span class="st">184</span>
+  )
+  obs.<span class="fn">recordLlmCall</span>(
+    traceId = traceId,
+    parentSpanId = root.spanId,
+    model = <span class="st">"gpt-4o-mini"</span>,
+    promptTokens = <span class="st">412</span>, completionTokens = <span class="st">168</span>,
+    durationMs = <span class="st">940</span>, costUsd = <span class="st">0.0012</span>
+  )
+}</pre>
+  </div>
+  <div class="panel">
+    <div class="panel-title">Structured JSONL Event Schema <span class="tag tag-sage">TraceEvent.kt</span></div>
+    <pre class="code">{
+  <span class="st">"id"</span>: <span class="st">"c9e2a41b7f03"</span>,
+  <span class="st">"traceId"</span>: <span class="st">"8f3a1c2e9b4011d2"</span>,
+  <span class="st">"spanId"</span>: <span class="st">"d4e5f6a7b8"</span>,
+  <span class="st">"parentSpanId"</span>: <span class="st">"a1b2c3d4e5"</span>,
+  <span class="st">"type"</span>: <span class="st">"LLM_CALL"</span>,
+  <span class="st">"name"</span>: <span class="st">"llm:gpt-4o-mini"</span>,
+  <span class="st">"level"</span>: <span class="st">"INFO"</span>,
+  <span class="st">"status"</span>: <span class="st">"OK"</span>,
+  <span class="st">"durationMs"</span>: <span class="st">940</span>,
+  <span class="st">"promptTokens"</span>: <span class="st">412</span>,
+  <span class="st">"completionTokens"</span>: <span class="st">168</span>,
+  <span class="st">"costUsd"</span>: <span class="st">0.0012</span>
+}</pre>
+  </div>
+</div>
+
+    <footer class="footer-bar">
+      <span>KELEMETRY SYSTEM DESIGN</span>
+      <span>agent-from-scratch/kelemetry · TraceEvent.kt / KelemetryClient.kt</span>
+    </footer>
+  </div>
+</body>
+</html>

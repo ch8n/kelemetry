@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Live Dashboard HTTP/SSE API & UI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --obsidian-950: #0E0E0D;
+    --obsidian-900: #161614;
+    --graphite-850: #1E2228;
+    --bone-100: #F2EFE9;
+    --bone-300: #B8B3AA;
+    --bone-400: #A39E94;
+    --bone-500: #8F8A81;
+    --rule-800: #2B2A26;
+    --rule-700: #3E3C36;
+    --steel-400: #7BA4D9;
+    --steel-soft: rgba(123, 164, 217, 0.11);
+    --sage-400: #7FB38A;
+    --sage-soft: rgba(127, 179, 138, 0.11);
+    --amber-400: #D4A359;
+    --amber-soft: rgba(212, 163, 89, 0.11);
+    --coral-400: #D47A6A;
+    --coral-soft: rgba(212, 122, 106, 0.11);
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--obsidian-950); color: var(--bone-100); font-family: var(--font-mono); font-size: 13px; line-height: 1.55; }
+  .sheet { width: 1400px; background: var(--obsidian-950); padding: 40px 48px 48px; border-top: 2px solid var(--steel-400); }
+  .masthead { display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 20px; border-bottom: 1px solid var(--rule-800); margin-bottom: 28px; }
+  .kicker { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--steel-400); margin-bottom: 6px; }
+  h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; color: var(--bone-100); line-height: 1.2; }
+  .subtitle { margin-top: 6px; font-size: 13px; color: var(--bone-400); max-width: 820px; }
+  .meta-right { text-align: right; font-size: 11px; color: var(--bone-500); line-height: 1.7; }
+  .badge { display: inline-block; padding: 3px 8px; border: 1px solid var(--rule-700); background: var(--obsidian-900); color: var(--bone-300); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 6px; }
+  .section-label { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--bone-500); margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
+  .section-label::after { content: ""; flex: 1; height: 1px; background: var(--rule-800); }
+  .panel { background: var(--obsidian-900); border: 1px solid var(--rule-800); padding: 20px; }
+  .panel-title { font-size: 12px; font-weight: 600; color: var(--bone-100); margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+  .tag { font-size: 10px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 6px; border: 1px solid var(--rule-700); color: var(--bone-300); }
+  .tag-steel { border-color: var(--steel-400); color: var(--steel-400); background: var(--steel-soft); }
+  .tag-sage  { border-color: var(--sage-400); color: var(--sage-400); background: var(--sage-soft); }
+  .tag-amber { border-color: var(--amber-400); color: var(--amber-400); background: var(--amber-soft); }
+  .tag-coral { border-color: var(--coral-400); color: var(--coral-400); background: var(--coral-soft); }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+  .mt-20 { margin-top: 20px; }
+  pre.code { background: var(--obsidian-950); border: 1px solid var(--rule-800); padding: 14px 16px; font-size: 11.5px; line-height: 1.62; color: var(--bone-300); white-space: pre; overflow-x: auto; }
+  .kw { color: var(--steel-400); } .fn { color: var(--bone-100); } .st { color: var(--sage-400); } .cm { color: var(--bone-500); } .ty { color: var(--amber-400); } .er { color: var(--coral-400); }
+  table.spec { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  table.spec th { text-align: left; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bone-500); padding: 8px 10px; border-bottom: 1px solid var(--rule-700); font-weight: 500; }
+  table.spec td { padding: 9px 10px; border-bottom: 1px solid var(--rule-800); color: var(--bone-300); vertical-align: top; }
+  table.spec tr:last-child td { border-bottom: none; }
+  table.spec code { color: var(--bone-100); font-size: 11px; }
+  .footer-bar { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--rule-800); display: flex; justify-content: space-between; font-size: 10.5px; color: var(--bone-500); letter-spacing: 0.04em; }
+  svg text { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <header class="masthead">
+      <div>
+        <div class="kicker">DIAGRAM 03 / 03 &nbsp;·&nbsp; DASHBOARD</div>
+        <h1>Live Dashboard HTTP/SSE API & UI</h1>
+        <p class="subtitle">Embedded JDK HttpServer powering real-time SSE telemetry updates, KPI aggregation, filtering, and cross-process HTTP ingest.</p>
+      </div>
+      <div class="meta-right">
+        <div class="badge">Kotlin · SSE · Telemetry</div>
+        <div>agent-from-scratch/kelemetry</div>
+        <div>Zero-Framework Embedded Dashboard</div>
+      </div>
+    </header>
+    
+<div class="section-label">Dashboard HTTP &amp; SSE Contract</div>
+<div class="panel">
+  <table class="spec">
+    <thead><tr><th>Endpoint</th><th>Method</th><th>Purpose</th><th>Response</th></tr></thead>
+    <tbody>
+      <tr><td><code>/</code></td><td><code>GET</code></td><td>Serves embedded Warm Obsidian dashboard HTML/JS UI</td><td><code>200 text/html</code></td></tr>
+      <tr><td><code>/api/events</code></td><td><code>GET</code></td><td>Returns buffered events (newest first) + aggregated <code>StatsSummary</code></td><td><code>200 application/json</code></td></tr>
+      <tr><td><code>/api/stream</code></td><td><code>GET</code></td><td>Live SSE stream pushing every new <code>TraceEvent</code> immediately</td><td><code>200 text/event-stream</code></td></tr>
+      <tr><td><code>/api/events</code></td><td><code>POST</code></td><td>Ingest external <code>TraceEvent</code> JSON from CLI, Android, or Python agents</td><td><code>202 application/json</code></td></tr>
+      <tr><td><code>/api/clear</code></td><td><code>POST</code></td><td>Clears in-memory ring buffer (JSONL file log stays intact)</td><td><code>200 application/json</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="grid-3 mt-20">
+  <div class="panel">
+    <div class="panel-title">Dashboard KPIs <span class="tag tag-steel">Real-Time</span></div>
+    <pre class="code">• Total Actions + Traces
+• Error Rate % + Count
+• Avg Latency + p95 ms
+• Prompt / Completion Tokens
+• Tracked USD Cost</pre>
+  </div>
+  <div class="panel">
+    <div class="panel-title">Interactive Controls <span class="tag tag-sage">Client UI</span></div>
+    <pre class="code">• Free-text JSON search
+• Filter by EventType
+• Filter by OK/ERROR/CANCELLED
+• Click row -&gt; expand JSON
+• Refresh / Clear actions</pre>
+  </div>
+  <div class="panel">
+    <div class="panel-title">External HTTP Ingest <span class="tag tag-amber">Any Language</span></div>
+    <pre class="code">curl -X POST localhost:8787/api/events \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "traceId":"t1",
+    "type":"TOOL_CALL",
+    "name":"search_docs",
+    "durationMs":38
+  }'</pre>
+  </div>
+</div>
+
+    <footer class="footer-bar">
+      <span>KELEMETRY SYSTEM DESIGN</span>
+      <span>agent-from-scratch/kelemetry · DashboardServer.kt</span>
+    </footer>
+  </div>
+</body>
+</html>

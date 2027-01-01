@@ -77,4 +77,33 @@ class KelemetryClientTest {
             assertTrue(body.contains("\"totalEvents\":1"))
         }
     }
+
+    @Test
+    fun `sqlite sink persists events and prunes records older than 30 days`() {
+        val dbFile = Files.createTempFile("kelemetry-retention-", ".db").toFile()
+        try {
+            val now = System.currentTimeMillis()
+            val thirtyOneDaysAgo = now - (31L * 86_400_000L)
+
+            SqliteRetentionSink(dbFile, retentionDays = 30).use { sink ->
+                val client = KelemetryClient(sinks = emptyList(), sqliteSink = sink)
+                client.log(TraceEvent(traceId = "t-old", type = EventType.CUSTOM, name = "old-event", startMs = thirtyOneDaysAgo))
+                client.log(TraceEvent(traceId = "t-new", type = EventType.LLM_CALL, name = "recent-event", startMs = now))
+            }
+
+            // Re-open fresh client against same SQLite DB: old event must be pruned automatically
+            SqliteRetentionSink(dbFile, retentionDays = 30).use { sink ->
+                val reloaded = KelemetryClient(sinks = emptyList(), sqliteSink = sink)
+                val names = reloaded.snapshot().events.map { it.name }
+                assertEquals(listOf("recent-event"), names)
+
+                reloaded.clear()
+                assertEquals(0, sink.loadRecent().size)
+            }
+        } finally {
+            dbFile.delete()
+            java.io.File("${dbFile.absolutePath}-wal").delete()
+            java.io.File("${dbFile.absolutePath}-shm").delete()
+        }
+    }
 }

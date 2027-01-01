@@ -8,3 +8,6 @@ local.properties
 kotlin-js-store/
 *.log
 events.jsonl
+*.db
+*.db-wal
+*.db-shm

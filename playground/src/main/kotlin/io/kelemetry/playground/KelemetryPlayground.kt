@@ -6,11 +6,12 @@ import io.kelemetry.EventStatus
 import io.kelemetry.EventType
 import io.kelemetry.JsonlFileSink
 import io.kelemetry.KelemetryClient
+import io.kelemetry.SqliteRetentionSink
 import java.io.File
 
 /**
  * Starts Kelemetry's embedded DashboardServer (serving the Compose Web Wasm UI
- * when built) and seeds realistic multi-step agent traces.
+ * when built) backed by an embedded SQLite DB with a 30-day rolling retention window.
  *
  * Pass `--smoke` to emit sample events, print summary stats, and exit cleanly.
  * Pass `--port=8790` (or `KELEMETRY_PORT`) to pick a port.
@@ -19,10 +20,13 @@ fun main(args: Array<String>) {
     val smokeOnly = args.contains("--smoke")
     val portArg = args.firstOrNull { it.startsWith("--port=") }?.removePrefix("--port=")?.toIntOrNull()
     val port = portArg ?: if (smokeOnly) 0 else (System.getenv("KELEMETRY_PORT")?.toIntOrNull() ?: 8787)
+    val dbFile = File("build/kelemetry/kelemetry.db")
     val logFile = File("build/kelemetry/events.jsonl")
 
+    val sqliteSink = SqliteRetentionSink(dbFile = dbFile, retentionDays = 30)
     val client = KelemetryClient(
         sinks = listOf(ConsoleSink(), JsonlFileSink(logFile)),
+        sqliteSink = sqliteSink,
     )
 
     val server = DashboardServer(client, port = port).start()
@@ -30,6 +34,7 @@ fun main(args: Array<String>) {
     println("Dashboard : ${server.url}")
     println("Snapshot  : ${server.url}/api/events")
     println("SSE Stream: ${server.url}/api/stream")
+    println("SQLite DB : ${dbFile.path} (retention: 30 days max)")
     println("JSONL Log : ${logFile.path}")
     println("----------------------------")
 
@@ -43,11 +48,15 @@ fun main(args: Array<String>) {
 
     if (smokeOnly) {
         server.close()
+        sqliteSink.close()
         return
     }
 
     println("\nServer running. Press Ctrl+C to stop.")
-    Runtime.getRuntime().addShutdownHook(Thread { server.close() })
+    Runtime.getRuntime().addShutdownHook(Thread {
+        server.close()
+        sqliteSink.close()
+    })
     Thread.currentThread().join()
 }
 

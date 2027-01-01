@@ -15,14 +15,25 @@ import kotlin.math.roundToInt
 class KelemetryClient(
     val bufferSink: InMemoryRingBufferSink = InMemoryRingBufferSink(),
     private val sinks: List<TraceSink> = listOf(ConsoleSink()),
+    val sqliteSink: SqliteRetentionSink? = null,
 ) {
     private val _events = MutableSharedFlow<TraceEvent>(extraBufferCapacity = 256)
     val events: SharedFlow<TraceEvent> = _events.asSharedFlow()
+
+    init {
+        // Warm in-memory ring buffer from embedded SQLite (already pruned to retentionDays).
+        sqliteSink?.loadRecent()?.asReversed()?.forEach { bufferSink.emit(it) }
+    }
 
     fun newTraceId(): String = UUID.randomUUID().toString().replace("-", "").take(16)
 
     fun log(event: TraceEvent) {
         bufferSink.emit(event)
+        try {
+            sqliteSink?.emit(event)
+        } catch (_: Exception) {
+            // Telemetry storage must never crash the host application.
+        }
         sinks.forEach { sink ->
             try {
                 sink.emit(event)
@@ -147,7 +158,10 @@ class KelemetryClient(
         return EventsSnapshot(stats = computeStats(list), events = list)
     }
 
-    fun clear() = bufferSink.clear()
+    fun clear() {
+        bufferSink.clear()
+        runCatching { sqliteSink?.clear() }
+    }
 
     private fun computeStats(events: List<TraceEvent>): StatsSummary {
         if (events.isEmpty()) {

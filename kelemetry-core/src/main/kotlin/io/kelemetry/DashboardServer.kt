@@ -94,32 +94,73 @@ class DashboardServer(
     }
 
     private fun handleGetEvents(ex: HttpExchange) {
-        val params = ex.requestURI.rawQuery.orEmpty()
+        val pairs = ex.requestURI.rawQuery.orEmpty()
             .split("&")
             .mapNotNull { pair ->
                 val idx = pair.indexOf('=')
                 if (idx <= 0) null
-                else pair.substring(0, idx).lowercase() to java.net.URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8)
+                else {
+                    val k = pair.substring(0, idx).lowercase()
+                    val v = java.net.URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8)
+                    k to v
+                }
             }
-            .toMap()
+        val params = pairs.toMap()
+
+        val rangeMs = parseRangeMs(params["range"] ?: "30d")
+        val nowMs = System.currentTimeMillis()
+        val sinceMs = params["sincems"]?.toLongOrNull() ?: (nowMs - rangeMs)
+        val untilMs = params["untilms"]?.toLongOrNull() ?: Long.MAX_VALUE
+
+        val types = params["type"]?.split(",")?.map { it.trim().uppercase() }?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+        val statuses = params["status"]?.split(",")?.map { it.trim().uppercase() }?.filter { it.isNotEmpty() }?.toSet().orEmpty()
         val traceFilter = params["traceid"]?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val sessionFilter = params["sessionid"]?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-
-        val snap = client.snapshot()
-        val result = if (traceFilter == null && sessionFilter == null) {
-            snap
-        } else {
-            val filtered = snap.events.filter { ev ->
-                val okTrace = traceFilter == null || ev.traceId.lowercase().contains(traceFilter)
-                val okSession = sessionFilter == null ||
-                    ev.sessionId?.lowercase()?.contains(sessionFilter) == true ||
-                    ev.attributes["sessionId"]?.lowercase()?.contains(sessionFilter) == true ||
-                    ev.attributes["session_id"]?.lowercase()?.contains(sessionFilter) == true
-                okTrace && okSession
+        val minDurMs = params["mindurms"]?.toLongOrNull() ?: 0L
+        val q = params["q"]?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val attrFilters = pairs
+            .filter { it.first == "attr" }
+            .mapNotNull { (_, v) ->
+                val eq = v.indexOf('=')
+                if (eq <= 0) null
+                else v.substring(0, eq).trim().lowercase() to v.substring(eq + 1).trim().lowercase()
             }
-            snap.copy(events = filtered)
+
+        val sourceEvents = client.allRecentEvents(limit = 2000)
+        val filtered = sourceEvents.filter { ev ->
+            val okTime = ev.startMs in sinceMs..untilMs
+            val okType = types.isEmpty() || ev.type.name in types
+            val okStatus = statuses.isEmpty() || ev.status.name in statuses
+            val okDur = ev.durationMs >= minDurMs
+            val okTrace = traceFilter == null || ev.traceId.lowercase().contains(traceFilter)
+            val okSession = sessionFilter == null ||
+                ev.sessionId?.lowercase()?.contains(sessionFilter) == true ||
+                ev.attributes["sessionId"]?.lowercase()?.contains(sessionFilter) == true ||
+                ev.attributes["session_id"]?.lowercase()?.contains(sessionFilter) == true
+            val okAttr = attrFilters.all { (k, v) ->
+                ev.attributes.any { (ak, av) -> ak.lowercase() == k && av.lowercase().contains(v) }
+            }
+            val okQ = q == null ||
+                ev.name.lowercase().contains(q) ||
+                ev.type.name.lowercase().contains(q) ||
+                ev.traceId.lowercase().contains(q) ||
+                ev.sessionId?.lowercase()?.contains(q) == true ||
+                ev.error?.lowercase()?.contains(q) == true ||
+                ev.attributes.any { (ak, av) -> ak.lowercase().contains(q) || av.lowercase().contains(q) }
+            okTime && okType && okStatus && okDur && okTrace && okSession && okAttr && okQ
         }
-        sendText(ex, 200, "application/json; charset=utf-8", KelemetryJson.encodeToString(result))
+
+        sendText(ex, 200, "application/json; charset=utf-8", KelemetryJson.encodeToString(client.snapshot(filtered)))
+    }
+
+    private fun parseRangeMs(range: String): Long = when (range.lowercase()) {
+        "15m" -> 15L * 60_000L
+        "1h" -> 60L * 60_000L
+        "6h" -> 6L * 3_600_000L
+        "24h", "1d" -> 24L * 3_600_000L
+        "7d" -> 7L * 86_400_000L
+        "30d", "all" -> 30L * 86_400_000L
+        else -> 30L * 86_400_000L
     }
 
     private fun handlePostEvent(ex: HttpExchange) {

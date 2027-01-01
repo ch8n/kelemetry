@@ -153,9 +153,14 @@ class KelemetryClient(
         error = error,
     )
 
-    fun snapshot(): EventsSnapshot {
-        val list = bufferSink.snapshot()
+    fun snapshot(eventsOverride: List<TraceEvent>? = null): EventsSnapshot {
+        val list = eventsOverride ?: bufferSink.snapshot()
         return EventsSnapshot(stats = computeStats(list), events = list)
+    }
+
+    /** Loads up to [limit] persisted events (from SQLite when enabled, else ring buffer). */
+    fun allRecentEvents(limit: Int = 2000): List<TraceEvent> {
+        return sqliteSink?.loadRecent(limit = limit) ?: bufferSink.snapshot()
     }
 
     fun clear() {

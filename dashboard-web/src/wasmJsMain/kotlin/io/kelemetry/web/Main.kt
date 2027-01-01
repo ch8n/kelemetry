@@ -89,6 +89,59 @@ private val ALL_TYPES = listOf(
     "AGENT_STEP", "LLM_CALL", "HTTP_REQUEST", "TOOL_CALL", "STREAM_CHUNK", "ERROR", "CUSTOM",
 )
 private val ALL_STATUSES = listOf("OK", "ERROR", "CANCELLED")
+private val TIME_RANGES = listOf("15m", "1h", "6h", "24h", "7d", "30d")
+
+/**
+ * Parses a Grafana-style space-separated query string supporting:
+ *   key=value   (matches attributes[key] or top-level fields)
+ *   trace=abc   (matches traceId/spanId)
+ *   session=xyz (matches sessionId/attributes.sessionId)
+ *   dur>=200    (minimum duration ms; also supports dur>200)
+ *   status=ERR  / type=LLM_CALL
+ *   plain text  (matches name, error, traceId, sessionId, attributes)
+ */
+private fun matchesGrafanaQuery(ev: WebTraceEvent, rawQuery: String): Boolean {
+    val tokens = rawQuery.trim().split(" ").filter { it.isNotBlank() }
+    if (tokens.isEmpty()) return true
+    return tokens.all { tok ->
+        val t = tok.lowercase()
+        when {
+            t.startsWith("dur>=") -> {
+                val min = t.removePrefix("dur>=").toLongOrNull() ?: return@all true
+                ev.durationMs >= min
+            }
+            t.startsWith("dur>") -> {
+                val min = t.removePrefix("dur>").toLongOrNull() ?: return@all true
+                ev.durationMs > min
+            }
+            t.contains("=") -> {
+                val idx = t.indexOf('=')
+                val k = t.substring(0, idx).trim()
+                val v = t.substring(idx + 1).trim()
+                when (k) {
+                    "trace", "traceid", "trace-id" -> ev.traceId.lowercase().contains(v) || ev.spanId.lowercase().contains(v)
+                    "session", "sessionid", "session-id" ->
+                        ev.sessionId?.lowercase()?.contains(v) == true ||
+                            ev.attributes["sessionId"]?.lowercase()?.contains(v) == true ||
+                            ev.attributes["session_id"]?.lowercase()?.contains(v) == true
+                    "type" -> ev.type.lowercase().contains(v)
+                    "status" -> ev.status.lowercase().contains(v)
+                    "level" -> ev.level.lowercase().contains(v)
+                    "name" -> ev.name.lowercase().contains(v)
+                    "error" -> ev.error?.lowercase()?.contains(v) == true
+                    else -> ev.attributes.any { (ak, av) -> ak.lowercase() == k && av.lowercase().contains(v) }
+                }
+            }
+            else -> ev.name.lowercase().contains(t) ||
+                ev.type.lowercase().contains(t) ||
+                ev.status.lowercase().contains(t) ||
+                ev.traceId.lowercase().contains(t) ||
+                ev.sessionId?.lowercase()?.contains(t) == true ||
+                ev.error?.lowercase()?.contains(t) == true ||
+                ev.attributes.any { (ak, av) -> ak.lowercase().contains(t) || av.lowercase().contains(t) }
+        }
+    }
+}
 
 @Serializable
 data class WebTraceEvent(
@@ -219,19 +272,21 @@ fun KelemetryDashboardApp() {
     var snapshot by remember { mutableStateOf(WebEventsSnapshot()) }
     var connected by remember { mutableStateOf(false) }
     var refreshMs by remember { mutableIntStateOf(1500) }
+    var timeRange by remember { mutableStateOf("30d") }
     var query by remember { mutableStateOf("") }
     var idQuery by remember { mutableStateOf("") }
-    var typeFilter by remember { mutableStateOf("ALL") }
-    var statusFilter by remember { mutableStateOf("ALL") }
+    var selectedTypes by remember { mutableStateOf(setOf<String>()) }
+    var selectedStatuses by remember { mutableStateOf(setOf<String>()) }
+    var selectedProps by remember { mutableStateOf(setOf<String>()) }
     var expandedId by remember { mutableStateOf<String?>(null) }
     var feedbackBanner by remember { mutableStateOf<String?>(null) }
     var refreshInFlight by remember { mutableStateOf(false) }
     var isEmitting by remember { mutableStateOf(false) }
 
-    fun refresh() {
+    fun refresh(rangeOverride: String = timeRange) {
         if (refreshInFlight) return
         refreshInFlight = true
-        fetchText("/api/events") { body ->
+        fetchText("/api/events?range=$rangeOverride") { body ->
             refreshInFlight = false
             if (body != null) {
                 runCatching { json.decodeFromString<WebEventsSnapshot>(body) }
@@ -282,35 +337,49 @@ fun KelemetryDashboardApp() {
         }
     }
 
-    LaunchedEffect(refreshMs) {
-        refresh()
+    LaunchedEffect(refreshMs, timeRange) {
+        refresh(timeRange)
         if (refreshMs > 0) {
             while (true) {
                 delay(refreshMs.toLong())
-                refresh()
+                refresh(timeRange)
             }
         }
     }
 
-    val filtered = remember(snapshot.events, query, idQuery, typeFilter, statusFilter) {
-        val q = query.trim().lowercase()
+    val availableProps = remember(snapshot.events) {
+        snapshot.events
+            .flatMap { ev -> ev.attributes.entries.map { (k, v) -> "$k=$v" } }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .take(12)
+            .map { it.key to it.value }
+    }
+
+    val filtered = remember(snapshot.events, query, idQuery, selectedTypes, selectedStatuses, selectedProps) {
         val iq = idQuery.trim().lowercase()
         snapshot.events.filter { ev ->
-            val okType = typeFilter == "ALL" || ev.type == typeFilter
-            val okStatus = statusFilter == "ALL" || ev.status == statusFilter
+            val okType = selectedTypes.isEmpty() || ev.type in selectedTypes
+            val okStatus = selectedStatuses.isEmpty() || ev.status in selectedStatuses
             val okId = iq.isEmpty() ||
                 ev.traceId.lowercase().contains(iq) ||
                 ev.spanId.lowercase().contains(iq) ||
                 ev.sessionId?.lowercase()?.contains(iq) == true ||
                 ev.attributes["sessionId"]?.lowercase()?.contains(iq) == true ||
                 ev.attributes["session_id"]?.lowercase()?.contains(iq) == true
-            val okQuery = q.isEmpty() ||
-                ev.name.lowercase().contains(q) ||
-                ev.type.lowercase().contains(q) ||
-                ev.traceId.lowercase().contains(q) ||
-                ev.sessionId?.lowercase()?.contains(q) == true ||
-                (ev.error?.lowercase()?.contains(q) == true)
-            okType && okStatus && okId && okQuery
+            val okProps = selectedProps.all { prop ->
+                val idx = prop.indexOf('=')
+                if (idx <= 0) true
+                else {
+                    val k = prop.substring(0, idx)
+                    val v = prop.substring(idx + 1)
+                    ev.attributes[k] == v
+                }
+            }
+            val okQuery = matchesGrafanaQuery(ev, query)
+            okType && okStatus && okId && okProps && okQuery
         }
     }
 
@@ -326,6 +395,8 @@ fun KelemetryDashboardApp() {
             onTab = { activeTab = it },
             connected = connected,
             refreshMs = refreshMs,
+            timeRange = timeRange,
+            onTimeRange = { timeRange = it },
             onRefresh = { refresh() },
             onClear = { clearAll() },
         )
@@ -361,21 +432,38 @@ fun KelemetryDashboardApp() {
                 expandedId = expandedId,
                 onToggleExpand = { id -> expandedId = if (expandedId == id) null else id },
                 onSelectType = { t ->
-                    typeFilter = t
+                    selectedTypes = setOf(t)
                     activeTab = NavTab.TRACES
                 },
                 onOpenPlayground = { activeTab = NavTab.SETTINGS },
             )
             NavTab.TRACES -> TracesExplorer(
                 events = filtered,
+                timeRange = timeRange,
                 query = query,
                 onQuery = { query = it },
                 idQuery = idQuery,
                 onIdQuery = { idQuery = it },
-                typeFilter = typeFilter,
-                onTypeFilter = { typeFilter = it },
-                statusFilter = statusFilter,
-                onStatusFilter = { statusFilter = it },
+                selectedTypes = selectedTypes,
+                onToggleType = { t ->
+                    selectedTypes = if (t in selectedTypes) selectedTypes - t else selectedTypes + t
+                },
+                selectedStatuses = selectedStatuses,
+                onToggleStatus = { st ->
+                    selectedStatuses = if (st in selectedStatuses) selectedStatuses - st else selectedStatuses + st
+                },
+                availableProps = availableProps,
+                selectedProps = selectedProps,
+                onToggleProp = { prop ->
+                    selectedProps = if (prop in selectedProps) selectedProps - prop else selectedProps + prop
+                },
+                onClearAll = {
+                    query = ""
+                    idQuery = ""
+                    selectedTypes = emptySet()
+                    selectedStatuses = emptySet()
+                    selectedProps = emptySet()
+                },
                 expandedId = expandedId,
                 onToggleExpand = { id -> expandedId = if (expandedId == id) null else id },
             )
@@ -472,6 +560,8 @@ private fun TopBar(
     onTab: (NavTab) -> Unit,
     connected: Boolean,
     refreshMs: Int,
+    timeRange: String,
+    onTimeRange: (String) -> Unit,
     onRefresh: () -> Unit,
     onClear: () -> Unit,
 ) {
@@ -510,6 +600,28 @@ private fun TopBar(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .background(Obsidian900, PillShape)
+                    .border(1.dp, Rule800, PillShape)
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                TIME_RANGES.forEach { rng ->
+                    val active = rng == timeRange
+                    Text(
+                        rng,
+                        color = if (active) Obsidian950 else Bone300,
+                        fontSize = 10.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        fontFamily = Mono,
+                        modifier = Modifier
+                            .background(if (active) Amber400 else Color.Transparent, RoundedCornerShape(4.dp))
+                            .clickable { onTimeRange(rng) }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                    )
+                }
+            }
             SmallActionBtn("Refresh", Bone300, onRefresh)
             SmallActionBtn("Clear", Coral400, onClear)
             Row(
@@ -674,24 +786,32 @@ private fun OverviewBento(
 @Composable
 private fun TracesExplorer(
     events: List<WebTraceEvent>,
+    timeRange: String,
     query: String,
     onQuery: (String) -> Unit,
     idQuery: String,
     onIdQuery: (String) -> Unit,
-    typeFilter: String,
-    onTypeFilter: (String) -> Unit,
-    statusFilter: String,
-    onStatusFilter: (String) -> Unit,
+    selectedTypes: Set<String>,
+    onToggleType: (String) -> Unit,
+    selectedStatuses: Set<String>,
+    onToggleStatus: (String) -> Unit,
+    availableProps: List<Pair<String, Int>>,
+    selectedProps: Set<String>,
+    onToggleProp: (String) -> Unit,
+    onClearAll: () -> Unit,
     expandedId: String?,
     onToggleExpand: (String) -> Unit,
 ) {
+    val hasFilters = query.isNotBlank() || idQuery.isNotBlank() ||
+        selectedTypes.isNotEmpty() || selectedStatuses.isNotEmpty() || selectedProps.isNotEmpty()
+
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         BentoCard(modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = onQuery,
-                    placeholder = { Text("Search action, type, or error…", color = Bone500, fontFamily = Mono, fontSize = 12.sp) },
+                    placeholder = { Text("Query: e.g. model=gpt-4o-mini dur>=200 status=ERROR", color = Bone500, fontFamily = Mono, fontSize = 11.5.sp) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Steel400,
@@ -699,12 +819,12 @@ private fun TracesExplorer(
                         focusedTextColor = Bone100,
                         unfocusedTextColor = Bone100,
                     ),
-                    modifier = Modifier.weight(1.3f),
+                    modifier = Modifier.weight(1.45f),
                 )
                 OutlinedTextField(
                     value = idQuery,
                     onValueChange = onIdQuery,
-                    placeholder = { Text("Filter by trace-id / session-id…", color = Bone500, fontFamily = Mono, fontSize = 12.sp) },
+                    placeholder = { Text("trace-id / session-id…", color = Bone500, fontFamily = Mono, fontSize = 11.5.sp) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Amber400,
@@ -712,34 +832,47 @@ private fun TracesExplorer(
                         focusedTextColor = Bone100,
                         unfocusedTextColor = Bone100,
                     ),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.95f),
                 )
-                if (idQuery.isNotEmpty() || query.isNotEmpty()) {
-                    SmallActionBtn("Reset", Bone300) {
-                        onQuery("")
-                        onIdQuery("")
-                    }
+                if (hasFilters) {
+                    SmallActionBtn("Clear Filters", Coral400, onClearAll)
                 }
             }
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                (listOf("ALL") + ALL_STATUSES).forEach { st ->
-                    FilterChip(st, statusFilter == st, if (st == "ALL") Steel400 else statusColor(st)) { onStatusFilter(st) }
+                Text("STATUS:", color = Bone500, fontSize = 9.5.sp, fontFamily = Mono)
+                ALL_STATUSES.forEach { st ->
+                    FilterChip(st, st in selectedStatuses, statusColor(st)) { onToggleStatus(st) }
                 }
                 Spacer(Modifier.width(10.dp))
-                (listOf("ALL") + ALL_TYPES).forEach { typ ->
-                    FilterChip(typ, typeFilter == typ, if (typ == "ALL") Steel400 else typeColor(typ)) { onTypeFilter(typ) }
+                Text("TYPE:", color = Bone500, fontSize = 9.5.sp, fontFamily = Mono)
+                ALL_TYPES.forEach { typ ->
+                    FilterChip(typ, typ in selectedTypes, typeColor(typ)) { onToggleType(typ) }
+                }
+            }
+            if (availableProps.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("PROPS:", color = Bone500, fontSize = 9.5.sp, fontFamily = Mono)
+                    availableProps.forEach { (prop, cnt) ->
+                        FilterChip("$prop ($cnt)", prop in selectedProps, Steel400) { onToggleProp(prop) }
+                    }
                 }
             }
         }
 
         BentoCard(modifier = Modifier.fillMaxWidth().weight(1f)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("MATCHING EVENTS (${events.size})", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
-                Text("Click a row to inspect span details", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                Text("MATCHING EVENTS (${events.size}) · WINDOW $timeRange", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
+                Text("Multi-filter AND · combine type, status, props & dur>=ms", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
             }
             Spacer(Modifier.height(10.dp))
             EventList(events, expandedId, onToggleExpand)

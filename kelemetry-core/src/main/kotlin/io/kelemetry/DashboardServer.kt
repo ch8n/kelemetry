@@ -45,7 +45,7 @@ class DashboardServer(
         server.executor = Executors.newCachedThreadPool()
         server.createContext("/api/events") { ex ->
             when (ex.requestMethod.uppercase()) {
-                "GET" -> sendText(ex, 200, "application/json; charset=utf-8", KelemetryJson.encodeToString(client.snapshot()))
+                "GET" -> handleGetEvents(ex)
                 "POST" -> handlePostEvent(ex)
                 "OPTIONS" -> sendCorsPreflight(ex)
                 else -> sendText(ex, 405, "text/plain", "Method Not Allowed")
@@ -91,6 +91,35 @@ class DashboardServer(
         sseClients.clear()
         scope.cancel()
         server.stop(0)
+    }
+
+    private fun handleGetEvents(ex: HttpExchange) {
+        val params = ex.requestURI.rawQuery.orEmpty()
+            .split("&")
+            .mapNotNull { pair ->
+                val idx = pair.indexOf('=')
+                if (idx <= 0) null
+                else pair.substring(0, idx).lowercase() to java.net.URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8)
+            }
+            .toMap()
+        val traceFilter = params["traceid"]?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val sessionFilter = params["sessionid"]?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+        val snap = client.snapshot()
+        val result = if (traceFilter == null && sessionFilter == null) {
+            snap
+        } else {
+            val filtered = snap.events.filter { ev ->
+                val okTrace = traceFilter == null || ev.traceId.lowercase().contains(traceFilter)
+                val okSession = sessionFilter == null ||
+                    ev.sessionId?.lowercase()?.contains(sessionFilter) == true ||
+                    ev.attributes["sessionId"]?.lowercase()?.contains(sessionFilter) == true ||
+                    ev.attributes["session_id"]?.lowercase()?.contains(sessionFilter) == true
+                okTrace && okSession
+            }
+            snap.copy(events = filtered)
+        }
+        sendText(ex, 200, "application/json; charset=utf-8", KelemetryJson.encodeToString(result))
     }
 
     private fun handlePostEvent(ex: HttpExchange) {

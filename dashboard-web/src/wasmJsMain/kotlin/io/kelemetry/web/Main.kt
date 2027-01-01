@@ -94,6 +94,7 @@ private val ALL_STATUSES = listOf("OK", "ERROR", "CANCELLED")
 data class WebTraceEvent(
     val id: String = "",
     val traceId: String = "",
+    val sessionId: String? = null,
     val spanId: String = "",
     val parentSpanId: String? = null,
     val type: String = "CUSTOM",
@@ -210,6 +211,7 @@ fun KelemetryDashboardApp() {
     var connected by remember { mutableStateOf(false) }
     var refreshMs by remember { mutableIntStateOf(1500) }
     var query by remember { mutableStateOf("") }
+    var idQuery by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf("ALL") }
     var statusFilter by remember { mutableStateOf("ALL") }
     var expandedId by remember { mutableStateOf<String?>(null) }
@@ -259,17 +261,25 @@ fun KelemetryDashboardApp() {
         }
     }
 
-    val filtered = remember(snapshot.events, query, typeFilter, statusFilter) {
+    val filtered = remember(snapshot.events, query, idQuery, typeFilter, statusFilter) {
         val q = query.trim().lowercase()
+        val iq = idQuery.trim().lowercase()
         snapshot.events.filter { ev ->
             val okType = typeFilter == "ALL" || ev.type == typeFilter
             val okStatus = statusFilter == "ALL" || ev.status == statusFilter
+            val okId = iq.isEmpty() ||
+                ev.traceId.lowercase().contains(iq) ||
+                ev.spanId.lowercase().contains(iq) ||
+                ev.sessionId?.lowercase()?.contains(iq) == true ||
+                ev.attributes["sessionId"]?.lowercase()?.contains(iq) == true ||
+                ev.attributes["session_id"]?.lowercase()?.contains(iq) == true
             val okQuery = q.isEmpty() ||
                 ev.name.lowercase().contains(q) ||
                 ev.type.lowercase().contains(q) ||
                 ev.traceId.lowercase().contains(q) ||
+                ev.sessionId?.lowercase()?.contains(q) == true ||
                 (ev.error?.lowercase()?.contains(q) == true)
-            okType && okStatus && okQuery
+            okType && okStatus && okId && okQuery
         }
     }
 
@@ -329,6 +339,8 @@ fun KelemetryDashboardApp() {
                 events = filtered,
                 query = query,
                 onQuery = { query = it },
+                idQuery = idQuery,
+                onIdQuery = { idQuery = it },
                 typeFilter = typeFilter,
                 onTypeFilter = { typeFilter = it },
                 statusFilter = statusFilter,
@@ -640,6 +652,8 @@ private fun TracesExplorer(
     events: List<WebTraceEvent>,
     query: String,
     onQuery: (String) -> Unit,
+    idQuery: String,
+    onIdQuery: (String) -> Unit,
     typeFilter: String,
     onTypeFilter: (String) -> Unit,
     statusFilter: String,
@@ -649,19 +663,40 @@ private fun TracesExplorer(
 ) {
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         BentoCard(modifier = Modifier.fillMaxWidth()) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQuery,
-                placeholder = { Text("Search action, traceId, type, or error…", color = Bone500, fontFamily = Mono, fontSize = 12.sp) },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Steel400,
-                    unfocusedBorderColor = Rule700,
-                    focusedTextColor = Bone100,
-                    unfocusedTextColor = Bone100,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    placeholder = { Text("Search action, type, or error…", color = Bone500, fontFamily = Mono, fontSize = 12.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Steel400,
+                        unfocusedBorderColor = Rule700,
+                        focusedTextColor = Bone100,
+                        unfocusedTextColor = Bone100,
+                    ),
+                    modifier = Modifier.weight(1.3f),
+                )
+                OutlinedTextField(
+                    value = idQuery,
+                    onValueChange = onIdQuery,
+                    placeholder = { Text("Filter by trace-id / session-id…", color = Bone500, fontFamily = Mono, fontSize = 12.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Amber400,
+                        unfocusedBorderColor = Rule700,
+                        focusedTextColor = Bone100,
+                        unfocusedTextColor = Bone100,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                if (idQuery.isNotEmpty() || query.isNotEmpty()) {
+                    SmallActionBtn("Reset", Bone300) {
+                        onQuery("")
+                        onIdQuery("")
+                    }
+                }
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -702,6 +737,7 @@ private fun SettingsAndPlayground(
 ) {
     var name by remember { mutableStateOf("llm:gpt-4o-mini") }
     var traceId by remember { mutableStateOf(randomHex(16)) }
+    var sessionId by remember { mutableStateOf("sess-${randomHex(6)}") }
     var type by remember { mutableStateOf("LLM_CALL") }
     var status by remember { mutableStateOf("OK") }
     var durationStr by remember { mutableStateOf("320") }
@@ -728,8 +764,9 @@ private fun SettingsAndPlayground(
                 Text("CUSTOM EVENT BUILDER", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FieldBox("Action Name", name, { name = it }, Modifier.weight(1f))
+                    FieldBox("Action Name", name, { name = it }, Modifier.weight(1.2f))
                     FieldBox("Trace ID", traceId, { traceId = it }, Modifier.weight(1f))
+                    FieldBox("Session ID", sessionId, { sessionId = it }, Modifier.weight(1f))
                 }
 
                 Text("Event Type", color = Bone500, fontSize = 10.sp, fontFamily = Mono)
@@ -760,6 +797,7 @@ private fun SettingsAndPlayground(
                                 val ev = WebTraceEvent(
                                     id = randomHex(12),
                                     traceId = traceId.ifBlank { randomHex(16) },
+                                    sessionId = sessionId.ifBlank { null },
                                     spanId = randomHex(10),
                                     type = type,
                                     name = name.ifBlank { "custom:event" },
@@ -875,6 +913,7 @@ private fun EventList(
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
+                        Text("traceId=${ev.traceId}  sessionId=${ev.sessionId ?: "-"}", color = Amber400, fontSize = 10.5.sp, fontFamily = Mono)
                         Text("spanId=${ev.spanId}  parent=${ev.parentSpanId ?: "root"}  level=${ev.level}", color = Bone300, fontSize = 10.5.sp, fontFamily = Mono)
                         Text("tokens=${ev.promptTokens} in / ${ev.completionTokens} out  cost=${formatUsd(ev.costUsd)}", color = Bone300, fontSize = 10.5.sp, fontFamily = Mono)
                         if (ev.attributes.isNotEmpty()) {

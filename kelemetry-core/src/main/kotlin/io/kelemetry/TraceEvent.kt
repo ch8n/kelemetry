@@ -42,6 +42,7 @@ enum class LogLevel {
 data class TraceEvent(
     val id: String = UUID.randomUUID().toString().take(12),
     val traceId: String,
+    val sessionId: String? = null,
     val spanId: String = UUID.randomUUID().toString().take(10),
     val parentSpanId: String? = null,
     val type: EventType,

@@ -34,6 +34,7 @@ class SqliteRetentionSink(
                 CREATE TABLE IF NOT EXISTS events (
                     id TEXT PRIMARY KEY,
                     trace_id TEXT NOT NULL,
+                    session_id TEXT,
                     span_id TEXT NOT NULL,
                     parent_span_id TEXT,
                     type TEXT NOT NULL,
@@ -50,7 +51,11 @@ class SqliteRetentionSink(
                 )
                 """.trimIndent()
             )
+            // Safe migration for DBs created before session_id existed.
+            runCatching { st.execute("ALTER TABLE events ADD COLUMN session_id TEXT;") }
             st.execute("CREATE INDEX IF NOT EXISTS idx_events_start_ms ON events(start_ms DESC);")
+            st.execute("CREATE INDEX IF NOT EXISTS idx_events_trace_id ON events(trace_id);")
+            st.execute("CREATE INDEX IF NOT EXISTS idx_events_session_id ON events(session_id);")
         }
         pruneExpired()
     }
@@ -59,27 +64,28 @@ class SqliteRetentionSink(
         synchronized(lock) {
             val sql = """
                 INSERT OR REPLACE INTO events (
-                    id, trace_id, span_id, parent_span_id, type, name, level, status,
+                    id, trace_id, session_id, span_id, parent_span_id, type, name, level, status,
                     start_ms, duration_ms, attributes_json, prompt_tokens,
                     completion_tokens, cost_usd, error
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
             connection.prepareStatement(sql).use { ps ->
                 ps.setString(1, event.id)
                 ps.setString(2, event.traceId)
-                ps.setString(3, event.spanId)
-                ps.setString(4, event.parentSpanId)
-                ps.setString(5, event.type.name)
-                ps.setString(6, event.name)
-                ps.setString(7, event.level.name)
-                ps.setString(8, event.status.name)
-                ps.setLong(9, event.startMs)
-                ps.setLong(10, event.durationMs)
-                ps.setString(11, KelemetryJson.encodeToString(event.attributes))
-                ps.setInt(12, event.promptTokens)
-                ps.setInt(13, event.completionTokens)
-                ps.setDouble(14, event.costUsd)
-                ps.setString(15, event.error)
+                ps.setString(3, event.sessionId)
+                ps.setString(4, event.spanId)
+                ps.setString(5, event.parentSpanId)
+                ps.setString(6, event.type.name)
+                ps.setString(7, event.name)
+                ps.setString(8, event.level.name)
+                ps.setString(9, event.status.name)
+                ps.setLong(10, event.startMs)
+                ps.setLong(11, event.durationMs)
+                ps.setString(12, KelemetryJson.encodeToString(event.attributes))
+                ps.setInt(13, event.promptTokens)
+                ps.setInt(14, event.completionTokens)
+                ps.setDouble(15, event.costUsd)
+                ps.setString(16, event.error)
                 ps.executeUpdate()
             }
             if (writeCounter.incrementAndGet() % pruneEveryNWrites == 0) {
@@ -106,7 +112,7 @@ class SqliteRetentionSink(
         val cutoffMs = nowMs - (retentionDays * MS_PER_DAY)
         val out = mutableListOf<TraceEvent>()
         val sql = """
-            SELECT id, trace_id, span_id, parent_span_id, type, name, level, status,
+            SELECT id, trace_id, session_id, span_id, parent_span_id, type, name, level, status,
                    start_ms, duration_ms, attributes_json, prompt_tokens,
                    completion_tokens, cost_usd, error
             FROM events
@@ -120,25 +126,26 @@ class SqliteRetentionSink(
             ps.executeQuery().use { rs ->
                 while (rs.next()) {
                     val attrs = runCatching {
-                        KelemetryJson.decodeFromString<Map<String, String>>(rs.getString(11))
+                        KelemetryJson.decodeFromString<Map<String, String>>(rs.getString(12))
                     }.getOrDefault(emptyMap())
                     out.add(
                         TraceEvent(
                             id = rs.getString(1),
                             traceId = rs.getString(2),
-                            spanId = rs.getString(3),
-                            parentSpanId = rs.getString(4),
-                            type = EventType.valueOf(rs.getString(5)),
-                            name = rs.getString(6),
-                            level = LogLevel.valueOf(rs.getString(7)),
-                            status = EventStatus.valueOf(rs.getString(8)),
-                            startMs = rs.getLong(9),
-                            durationMs = rs.getLong(10),
+                            sessionId = rs.getString(3),
+                            spanId = rs.getString(4),
+                            parentSpanId = rs.getString(5),
+                            type = EventType.valueOf(rs.getString(6)),
+                            name = rs.getString(7),
+                            level = LogLevel.valueOf(rs.getString(8)),
+                            status = EventStatus.valueOf(rs.getString(9)),
+                            startMs = rs.getLong(10),
+                            durationMs = rs.getLong(11),
                             attributes = attrs,
-                            promptTokens = rs.getInt(12),
-                            completionTokens = rs.getInt(13),
-                            costUsd = rs.getDouble(14),
-                            error = rs.getString(15),
+                            promptTokens = rs.getInt(13),
+                            completionTokens = rs.getInt(14),
+                            costUsd = rs.getDouble(15),
+                            error = rs.getString(16),
                         )
                     )
                 }

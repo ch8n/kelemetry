@@ -1,70 +1,140 @@
 # Kelemetry
 
-Lightweight Kotlin/JVM telemetry & observability library (`:kelemetry-core`) with a **Compose Multiplatform Web (Wasm)** dashboard (`:dashboard-web`) for tracking AI agent actions, LLM calls, HTTP requests, tool executions, latencies, tokens, costs, and errors.
+Lightweight Kotlin/JVM telemetry & observability library (`:kelemetry-core`) with a **Compose Multiplatform Web (Wasm)** Bento dashboard (`:dashboard-web`), embedded **SQLite 30-day rolling retention**, **Grafana-style filtering**, and a built-in **Settings & Playground** tab for tracking AI agent actions, LLM calls, HTTP requests, tool executions, latencies, tokens, costs, and errors.
 
-System design diagrams live in [`system-design-canvas/`](./system-design-canvas/).
+---
+
+## System Design Diagrams
+
+> Interactive HTML source artboards live in [`system-design-canvas/`](./system-design-canvas/).
+
+### 1. Architecture & Sinks (SQLite WAL + Compose Wasm Bento UI)
+![Kelemetry Architecture & Sinks](./system-design-canvas/01-observability-architecture-sinks.png)
+
+### 2. Trace, Span & Action Lifecycle
+![Trace, Span & Action Lifecycle](./system-design-canvas/02-trace-span-action-lifecycle.png)
+
+### 3. Live Dashboard HTTP/SSE API & Controls
+![Live Dashboard API & Controls](./system-design-canvas/03-live-dashboard-api-controls.png)
+
+---
+
+## Install from GitHub
+
+### Option 1 — GitHub Packages (Official)
+
+1. Create a GitHub Personal Access Token (classic) with **`read:packages`** scope.
+2. Add credentials to `~/.gradle/gradle.properties` (never commit tokens):
+   ```properties
+   gpr.user=YOUR_GITHUB_USERNAME
+   gpr.key=YOUR_GITHUB_PAT_WITH_READ_PACKAGES
+   ```
+3. Add the repository and dependency in your `settings.gradle.kts` / `build.gradle.kts`:
+   ```kotlin
+   repositories {
+       maven {
+           name = "GitHubPackages"
+           url = uri("https://maven.pkg.github.com/ch8n/kelemetry")
+           credentials {
+               username = findProperty("gpr.user") as String? ?: System.getenv("GITHUB_ACTOR")
+               password = findProperty("gpr.key") as String? ?: System.getenv("GITHUB_TOKEN")
+           }
+       }
+   }
+
+   dependencies {
+       implementation("io.kelemetry:kelemetry-core:0.1.0")
+   }
+   ```
+
+### Option 2 — JitPack (Zero-Auth for Public Repos)
+
+```kotlin
+repositories {
+    maven("https://jitpack.io")
+}
+
+dependencies {
+    implementation("com.github.ch8n.kelemetry:kelemetry-core:v0.1.0")
+}
+```
+
+---
+
+## Quick Usage (Kotlin/JVM)
+
+```kotlin
+import io.kelemetry.*
+import java.io.File
+
+val sqlite = SqliteRetentionSink(File("kelemetry.db"), retentionDays = 30)
+val client = KelemetryClient(
+    sinks = listOf(ConsoleSink(), JsonlFileSink(File("events.jsonl"))),
+    sqliteSink = sqlite,
+)
+val server = DashboardServer(client, port = 8790).start()
+
+val traceId = client.newTraceId()
+client.withSpan("agent.run:answer", EventType.AGENT_STEP, traceId = traceId) { root ->
+    client.recordLlmCall(
+        traceId = traceId,
+        parentSpanId = root.spanId,
+        model = "gpt-4o-mini",
+        promptTokens = 412,
+        completionTokens = 168,
+        durationMs = 940,
+        costUsd = 0.0012,
+    )
+}
+```
+
+---
 
 ## Modules
 
 ```text
 kelemetry/
-├── kelemetry-core/        # Kotlin/JVM library + embedded HTTP/SSE server (publishable artifact)
-├── dashboard-web/         # Compose Multiplatform Web (Wasm) telemetry dashboard UI
-├── playground/            # Runnable demo seeding multi-step agent traces
-├── system-design-canvas/  # HTML artboards + canvas.json architecture diagrams
+├── kelemetry-core/        # Kotlin/JVM library, SQLite 30-day sink & HTTP/SSE server
+├── dashboard-web/         # Compose Multiplatform Web (Wasm) Bento UI + Playground
+├── playground/            # Runnable demo seeding multi-step traces
+├── system-design-canvas/  # HTML + PNG architecture diagrams & canvas.json
 └── .github/workflows/     # CI & GitHub Packages publish workflow (on v* tags)
 ```
 
-## Run Locally
+---
+
+## Run Locally (Live Reload)
 
 ```bash
-# Run core tests
-gradle :kelemetry-core:test
-
-# Build Compose Web (Wasm) dashboard bundle
-gradle :dashboard-web:wasmJsBrowserDistribution
-
-# Run playground (serves Compose Wasm dashboard when built)
+# Terminal 1 — API + SSE + SQLite server (:8790)
 gradle :playground:run --args="--port=8790"
+
+# Terminal 2 — Compose Web Wasm UI with live reload (:8080, proxies /api -> :8790)
+gradle :dashboard-web:wasmJsBrowserDevelopmentRun --continuous
+
+# Run unit & SQLite retention tests
+gradle :kelemetry-core:test
 
 # Smoke test (ephemeral port, prints summary, exits)
 gradle :playground:run --args="--smoke"
 ```
 
-## Publishing via GitHub
+---
 
-### Option 1 — GitHub Packages (built-in workflow)
-`.github/workflows/publish.yml` automatically tests and publishes `:kelemetry-core` whenever you push a `v*` tag:
+## Querying & Filtering (Grafana-Style)
+
+- **Time range presets:** `15m`, `1h`, `6h`, `24h`, `7d`, `30d` (queries SQLite via `GET /api/events?range=30d`).
+- **Query bar operators (`AND`):** `model=gpt-4o-mini`, `trace=<id>`, `session=<id>`, `status=ERROR`, `type=LLM_CALL`, `dur>=200`, or free text.
+- **API filters:** `GET /api/events?range=7d&type=LLM_CALL,TOOL_CALL&status=ERROR&traceId=...&sessionId=...&attr=model=gpt-4o-mini&minDurMs=200`.
+
+---
+
+## Release & Publish
+
+The root `release` Gradle task runs tests, updates `CHANGELOG.md`, tags & pushes `v<version>`, creates/updates the **GitHub Release**, and logs the release event to your running Kelemetry dashboard:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+gradle release -PreleaseVersion=0.2.0 --no-configuration-cache
 ```
 
-Consumers add the repository and dependency:
-```kotlin
-repositories {
-    maven {
-        url = uri("https://maven.pkg.github.com/ch8n/kelemetry")
-        credentials {
-            username = project.findProperty("gpr.user") as String? ?: System.getenv("GITHUB_ACTOR")
-            password = project.findProperty("gpr.key") as String? ?: System.getenv("GITHUB_TOKEN")
-        }
-    }
-}
-
-dependencies {
-    implementation("io.kelemetry:kelemetry-core:0.1.0")
-}
-```
-
-### Option 2 — JitPack (zero-auth for public repos)
-Visit `https://jitpack.io/#ch8n/kelemetry`, trigger a build for your tag (e.g. `v0.1.0`), then consumers use:
-```kotlin
-repositories {
-    maven("https://jitpack.io")
-}
-dependencies {
-    implementation("com.github.ch8n.kelemetry:kelemetry-core:v0.1.0")
-}
-```
+Pushing a `v*` tag triggers `.github/workflows/publish.yml` to publish `io.kelemetry:kelemetry-core:<version>` to **GitHub Packages**.

@@ -95,24 +95,15 @@
 
 <div class="grid-2 mt-20">
   <div class="panel">
-    <div class="panel-title">Instrumenting Any Action with <code>withSpan</code> <span class="tag tag-steel">KelemetryClient.kt</span></div>
-    <pre class="code"><span class="kw">val</span> traceId = obs.<span class="fn">newTraceId</span>()
-obs.<span class="fn">withSpan</span>(<span class="st">"agent.run:answer"</span>, <span class="ty">EventType.AGENT_STEP</span>, traceId) { root -&gt;
-  obs.<span class="fn">logAction</span>(
-    name = <span class="st">"POST /v1/chat/completions"</span>,
-    type = <span class="ty">EventType.HTTP_REQUEST</span>,
-    traceId = traceId,
-    parentSpanId = root.spanId,
-    durationMs = <span class="st">184</span>
-  )
-  obs.<span class="fn">recordLlmCall</span>(
-    traceId = traceId,
-    parentSpanId = root.spanId,
-    model = <span class="st">"gpt-4o-mini"</span>,
-    promptTokens = <span class="st">412</span>, completionTokens = <span class="st">168</span>,
-    durationMs = <span class="st">940</span>, costUsd = <span class="st">0.0012</span>
-  )
-}</pre>
+    <div class="panel-title">Timber-Style Flat API (No Wrappers) <span class="tag tag-steel">Kelemetry.kt</span></div>
+    <pre class="code"><span class="ty">Kelemetry</span>.<span class="fn">init</span>(<span class="ty">KelemetryConfig</span>(dbPath = <span class="st">"kelemetry.db"</span>, dashboardPort = <span class="st">8790</span>))
+
+<span class="kw">val</span> log = <span class="ty">Kelemetry</span>.<span class="fn">tag</span>(traceId = <span class="ty">Kelemetry</span>.<span class="fn">newTraceId</span>(), sessionId = <span class="st">"sess-1"</span>)
+log.<span class="fn">i</span>(<span class="st">"agent.started"</span>)
+log.<span class="fn">http</span>(<span class="st">"POST /v1/chat/completions"</span>, durationMs = <span class="st">184</span>, statusCode = <span class="st">200</span>)
+log.<span class="fn">llm</span>(<span class="st">"gpt-4o-mini"</span>, promptTokens = <span class="st">412</span>, completionTokens = <span class="st">168</span>, durationMs = <span class="st">940</span>)
+log.<span class="fn">tool</span>(<span class="st">"search_docs"</span>, durationMs = <span class="st">25</span>)
+log.<span class="fn">e</span>(<span class="st">"rate_limit_hit"</span>, message = <span class="st">"HTTP 429: Retry-After=2s"</span>)</pre>
   </div>
   <div class="panel">
     <div class="panel-title">Structured JSONL Event Schema <span class="tag tag-sage">TraceEvent.kt</span></div>

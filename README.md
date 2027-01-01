@@ -11,13 +11,13 @@ Lightweight Kotlin/JVM telemetry & observability library (`:kelemetry-core`) wit
 > Interactive HTML source artboards live in [`system-design-canvas/`](./system-design-canvas/).
 
 ### 1. Architecture & Sinks (SQLite WAL + Compose Wasm Bento UI)
-![Kelemetry Architecture & Sinks](./system-design-canvas/01-observability-architecture-sinks.png)
+![Kelemetry Architecture & Sinks](./system-design-canvas/01-observability-architecture-sinks.png?v=2)
 
 ### 2. Trace, Span & Action Lifecycle
-![Trace, Span & Action Lifecycle](./system-design-canvas/02-trace-span-action-lifecycle.png)
+![Trace, Span & Action Lifecycle](./system-design-canvas/02-trace-span-action-lifecycle.png?v=2)
 
 ### 3. Live Dashboard HTTP/SSE API & Controls
-![Live Dashboard API & Controls](./system-design-canvas/03-live-dashboard-api-controls.png)
+![Live Dashboard API & Controls](./system-design-canvas/03-live-dashboard-api-controls.png?v=2)
 
 ---
 

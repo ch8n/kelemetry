@@ -63,18 +63,19 @@ dependencies {
 
 ```kotlin
 import io.kelemetry.*
-import java.io.File
 
-val sqlite = SqliteRetentionSink(File("kelemetry.db"), retentionDays = 30)
-val client = KelemetryClient(
-    sinks = listOf(ConsoleSink(), JsonlFileSink(File("events.jsonl"))),
-    sqliteSink = sqlite,
+Kelemetry.init(
+    KelemetryConfig(
+        dbPath = "kelemetry.db",      // null disables SQLite
+        retentionDays = 30,
+        jsonlPath = "events.jsonl",   // optional audit log
+        dashboardPort = 8790,         // null disables embedded server
+    )
 )
-val server = DashboardServer(client, port = 8790).start()
 
-val traceId = client.newTraceId()
-client.withSpan("agent.run:answer", EventType.AGENT_STEP, traceId = traceId) { root ->
-    client.recordLlmCall(
+val traceId = Kelemetry.newTraceId()
+Kelemetry.withSpan("agent.run:answer", EventType.AGENT_STEP, traceId = traceId) { root ->
+    Kelemetry.recordLlmCall(
         traceId = traceId,
         parentSpanId = root.spanId,
         model = "gpt-4o-mini",
@@ -84,6 +85,14 @@ client.withSpan("agent.run:answer", EventType.AGENT_STEP, traceId = traceId) { r
         costUsd = 0.0012,
     )
 }
+
+Kelemetry.logAction(
+    name = "tool:search",
+    type = EventType.TOOL_CALL,
+    traceId = traceId,
+    sessionId = "sess-1",
+    durationMs = 25,
+)
 ```
 
 ---

@@ -106,4 +106,27 @@ class KelemetryClientTest {
             java.io.File("${dbFile.absolutePath}-shm").delete()
         }
     }
+
+    @Test
+    fun `global Kelemetry facade supports init, newTraceId, logAction, and withSpan`() {
+        try {
+            Kelemetry.init(KelemetryConfig(dbPath = null, consoleLogging = false))
+            val traceId = Kelemetry.newTraceId()
+            Kelemetry.withSpan("root", traceId = traceId) { root ->
+                Kelemetry.logAction(
+                    name = "tool:ping",
+                    type = EventType.TOOL_CALL,
+                    traceId = traceId,
+                    sessionId = "sess-1",
+                    parentSpanId = root.spanId,
+                    durationMs = 12,
+                )
+            }
+            val events = Kelemetry.snapshot().events
+            assertEquals(2, events.size)
+            assertEquals("sess-1", events.first { it.name == "tool:ping" }.sessionId)
+        } finally {
+            Kelemetry.shutdown()
+        }
+    }
 }

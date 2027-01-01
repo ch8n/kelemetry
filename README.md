@@ -1,4 +1,4 @@
-![Kelemetry Banner](./system-design-canvas/banner.png)
+![Kelemetry Banner](./system-design-canvas/banner.png?v=2)
 
 # Kelemetry
 

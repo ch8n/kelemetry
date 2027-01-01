@@ -107,22 +107,22 @@
     <text x="334" y="235" fill="#A39E94" font-size="9.5">errorRate · avg/p95 · tokens · $</text>
 
     <rect x="630" y="14" width="268" height="262" fill="#0E0E0D" stroke="#2B2A26" stroke-dasharray="4 3"/>
-    <text x="642" y="34" fill="#8F8A81" font-size="10">3. SINKS (TraceSink.kt)</text>
+    <text x="642" y="34" fill="#8F8A81" font-size="10">3. SINKS (TraceSink.kt / SqliteRetentionSink.kt)</text>
     <rect x="648" y="54" width="232" height="58" fill="#161614" stroke="#7FB38A"/>
     <text x="664" y="79" fill="#7FB38A" font-size="11" font-weight="600">InMemoryRingBufferSink</text>
     <text x="664" y="97" fill="#A39E94" font-size="9.5">bounded 500 events · RW lock</text>
     <rect x="648" y="128" width="232" height="58" fill="#161614" stroke="#D4A359"/>
     <text x="664" y="153" fill="#D4A359" font-size="11" font-weight="600">JsonlFileSink</text>
     <text x="664" y="171" fill="#A39E94" font-size="9.5">append-only events.jsonl</text>
-    <rect x="648" y="202" width="232" height="56" fill="#161614" stroke="#3E3C36"/>
-    <text x="664" y="227" fill="#F2EFE9" font-size="11" font-weight="600">ConsoleSink</text>
-    <text x="664" y="245" fill="#A39E94" font-size="9.5">structured [obs] stdout lines</text>
+    <rect x="648" y="202" width="232" height="56" fill="#1E2228" stroke="#7BA4D9"/>
+    <text x="664" y="227" fill="#7BA4D9" font-size="11" font-weight="600">SqliteRetentionSink</text>
+    <text x="664" y="245" fill="#A39E94" font-size="9.5">WAL · 30-day max · auto-prune</text>
 
     <rect x="952" y="14" width="298" height="262" fill="#0E0E0D" stroke="#3E3C36" stroke-dasharray="4 3"/>
     <text x="964" y="34" fill="#7FB38A" font-size="10">4. DASHBOARD (DashboardServer.kt)</text>
     <rect x="970" y="54" width="262" height="106" fill="#1E2228" stroke="#7FB38A"/>
     <text x="986" y="80" fill="#F2EFE9" font-size="12" font-weight="600">JDK HttpServer (:8787)</text>
-    <text x="986" y="100" fill="#B8B3AA" font-size="10">GET  /            Compose Wasm UI</text>
+    <text x="986" y="100" fill="#B8B3AA" font-size="10">GET  /            Compose Wasm Bento UI</text>
     <text x="986" y="117" fill="#B8B3AA" font-size="10">GET  /api/events  JSON snapshot</text>
     <text x="986" y="134" fill="#7FB38A" font-size="10">GET  /api/stream  SSE push</text>
     <text x="986" y="151" fill="#7BA4D9" font-size="10">POST /api/events  HTTP ingest</text>
@@ -161,7 +161,7 @@
         <tr><td>JDK <code>HttpServer</code></td><td>No Ktor/Netty dependency needed for a local telemetry server</td></tr>
         <tr><td>Fault-isolated sinks</td><td>A failing disk/stdout sink never crashes the host AI agent</td></tr>
         <tr><td><code>SharedFlow</code> + RingBuffer</td><td>Instant history on page load + live SSE pushes with zero polling</td></tr>
-        <tr><td><code>events.jsonl</code> append log</td><td>Grep/jq friendly durable trace history for post-mortem debugging</td></tr>
+        <tr><td><code>SqliteRetentionSink</code> (WAL)</td><td>Persists traces across restarts; auto-prunes rows older than 30 days</td></tr>
       </tbody>
     </table>
   </div>

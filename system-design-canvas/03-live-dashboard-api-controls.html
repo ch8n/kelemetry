@@ -64,7 +64,7 @@
       <div>
         <div class="kicker">DIAGRAM 03 / 03 &nbsp;·&nbsp; DASHBOARD</div>
         <h1>Live Dashboard HTTP/SSE API & UI</h1>
-        <p class="subtitle">Embedded JDK HttpServer powering real-time SSE telemetry updates, KPI aggregation, filtering, and cross-process HTTP ingest.</p>
+        <p class="subtitle">Compose Multiplatform Web (Wasm) Bento dashboard (:8080 dev proxy -> :8790) with Overview, Traces, and interactive Settings & Playground.</p>
       </div>
       <div class="meta-right">
         <div class="badge">Kotlin · SSE · Telemetry</div>
@@ -82,7 +82,7 @@
       <tr><td><code>/api/events</code></td><td><code>GET</code></td><td>Returns buffered events (newest first) + aggregated <code>StatsSummary</code></td><td><code>200 application/json</code></td></tr>
       <tr><td><code>/api/stream</code></td><td><code>GET</code></td><td>Live SSE stream pushing every new <code>TraceEvent</code> immediately</td><td><code>200 text/event-stream</code></td></tr>
       <tr><td><code>/api/events</code></td><td><code>POST</code></td><td>Ingest external <code>TraceEvent</code> JSON from CLI, Android, or Python agents</td><td><code>202 application/json</code></td></tr>
-      <tr><td><code>/api/clear</code></td><td><code>POST</code></td><td>Clears in-memory ring buffer (JSONL file log stays intact)</td><td><code>200 application/json</code></td></tr>
+      <tr><td><code>/api/clear</code></td><td><code>POST</code></td><td>Clears in-memory ring buffer AND SQLite rows (JSONL audit stays intact)</td><td><code>200 application/json</code></td></tr>
     </tbody>
   </table>
 </div>
@@ -90,19 +90,19 @@
 <div class="grid-3 mt-20">
   <div class="panel">
     <div class="panel-title">Dashboard KPIs <span class="tag tag-steel">Real-Time</span></div>
-    <pre class="code">• Total Actions + Traces
-• Error Rate % + Count
-• Avg Latency + p95 ms
-• Prompt / Completion Tokens
-• Tracked USD Cost</pre>
+    <pre class="code">• Hero: Actions + Health Bar
+• Latency: Avg/p95 + Sparkline
+• Tokens &amp; Cost Split Bar
+• Clickable Event Type Bars
+• Live Recent Span Stream</pre>
   </div>
   <div class="panel">
     <div class="panel-title">Interactive Controls <span class="tag tag-sage">Client UI</span></div>
-    <pre class="code">• Free-text JSON search
-• Filter by EventType
-• Filter by OK/ERROR/CANCELLED
-• Click row -&gt; expand JSON
-• Refresh / Clear actions</pre>
+    <pre class="code">• Tabs: Overview / Traces / Settings
+• Search + Type/Status Chips
+• Playground: 4-span / 429 / Burst
+• Custom Event Builder (POST)
+• Auto-refresh (500ms–Paused)</pre>
   </div>
   <div class="panel">
     <div class="panel-title">External HTTP Ingest <span class="tag tag-amber">Any Language</span></div>
@@ -119,7 +119,7 @@
 
     <footer class="footer-bar">
       <span>KELEMETRY SYSTEM DESIGN</span>
-      <span>agent-from-scratch/kelemetry · DashboardServer.kt</span>
+      <span>agent-from-scratch/kelemetry · DashboardServer.kt + dashboard-web/Main.kt</span>
     </footer>
   </div>
 </body>

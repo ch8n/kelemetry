@@ -132,22 +132,27 @@ data class WebEventsSnapshot(
 
 private fun fetchText(url: String, method: String = "GET", onResult: (String?) -> Unit): Unit = js(
     """
-    fetch(url, { method: method })
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    fetch(url, { method: method, signal: ctrl.signal })
       .then(r => r.ok ? r.text() : null)
-      .then(t => onResult(t))
-      .catch(() => onResult(null))
+      .then(t => { clearTimeout(timer); onResult(t); })
+      .catch(() => { clearTimeout(timer); onResult(null); })
     """
 )
 
 private fun postJson(url: String, body: String, onResult: (Int) -> Unit): Unit = js(
     """
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
     fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: body
+      body: body,
+      signal: ctrl.signal
     })
-      .then(r => onResult(r.status))
-      .catch(() => onResult(0))
+      .then(r => { clearTimeout(timer); onResult(r.status); })
+      .catch(() => { clearTimeout(timer); onResult(0); })
     """
 )
 
@@ -216,9 +221,14 @@ fun KelemetryDashboardApp() {
     var statusFilter by remember { mutableStateOf("ALL") }
     var expandedId by remember { mutableStateOf<String?>(null) }
     var feedbackBanner by remember { mutableStateOf<String?>(null) }
+    var refreshInFlight by remember { mutableStateOf(false) }
+    var isEmitting by remember { mutableStateOf(false) }
 
     fun refresh() {
+        if (refreshInFlight) return
+        refreshInFlight = true
         fetchText("/api/events") { body ->
+            refreshInFlight = false
             if (body != null) {
                 runCatching { json.decodeFromString<WebEventsSnapshot>(body) }
                     .onSuccess {
@@ -231,16 +241,33 @@ fun KelemetryDashboardApp() {
         }
     }
 
-    fun emitEvent(event: WebTraceEvent, label: String = event.name) {
-        val body = json.encodeToString(event)
-        postJson("/api/events", body) { code ->
-            feedbackBanner = if (code in 200..299) {
-                "Emitted '$label' (HTTP $code)"
-            } else {
-                "Failed to emit '$label' (HTTP $code)"
+    fun emitBatch(eventsToSend: List<WebTraceEvent>, label: String) {
+        if (isEmitting || eventsToSend.isEmpty()) return
+        isEmitting = true
+        feedbackBanner = "Sending ${eventsToSend.size} event(s)…"
+
+        fun sendNext(index: Int, okCount: Int, lastCode: Int) {
+            if (index >= eventsToSend.size) {
+                isEmitting = false
+                feedbackBanner = if (okCount == eventsToSend.size) {
+                    "Emitted $okCount × '$label' (HTTP $lastCode)"
+                } else {
+                    "Emitted $okCount/${eventsToSend.size} for '$label' (last HTTP $lastCode)"
+                }
+                refresh()
+                return
             }
-            refresh()
+            val body = json.encodeToString(eventsToSend[index])
+            postJson("/api/events", body) { code ->
+                val nextOk = if (code in 200..299) okCount + 1 else okCount
+                sendNext(index + 1, nextOk, code)
+            }
         }
+        sendNext(0, 0, 0)
+    }
+
+    fun emitEvent(event: WebTraceEvent, label: String = event.name) {
+        emitBatch(listOf(event), label)
     }
 
     fun clearAll() {
@@ -355,53 +382,49 @@ fun KelemetryDashboardApp() {
                 totalEvents = snapshot.stats.totalEvents,
                 onEmitEvent = { ev, lbl -> emitEvent(ev, lbl) },
                 onSimulateAgentTrace = {
-                    scope.launch {
-                        val tid = randomHex(16)
-                        val rootId = randomHex(10)
-                        emitEvent(
+                    val tid = randomHex(16)
+                    val rootId = randomHex(10)
+                    emitBatch(
+                        listOf(
                             WebTraceEvent(
                                 id = randomHex(12), traceId = tid, spanId = rootId,
+                                sessionId = "sess-playground",
                                 type = "AGENT_STEP", name = "agent.run:playground_query",
                                 status = "OK", startMs = nowMs(), durationMs = 1180,
                                 attributes = mapOf("source" to "playground"),
                             ),
-                            "agent trace",
-                        )
-                        emitEvent(
                             WebTraceEvent(
                                 id = randomHex(12), traceId = tid, spanId = randomHex(10), parentSpanId = rootId,
+                                sessionId = "sess-playground",
                                 type = "HTTP_REQUEST", name = "POST /v1/chat/completions",
                                 status = "OK", startMs = nowMs(), durationMs = 195,
                                 attributes = mapOf("status" to "200", "stream" to "sse"),
                             ),
-                            "http request",
-                        )
-                        emitEvent(
                             WebTraceEvent(
                                 id = randomHex(12), traceId = tid, spanId = randomHex(10), parentSpanId = rootId,
+                                sessionId = "sess-playground",
                                 type = "LLM_CALL", name = "llm:gpt-4o-mini",
                                 status = "OK", startMs = nowMs(), durationMs = 890,
                                 promptTokens = 310, completionTokens = 148, costUsd = 0.0009,
                                 attributes = mapOf("model" to "gpt-4o-mini", "source" to "playground"),
                             ),
-                            "llm call",
-                        )
-                        emitEvent(
                             WebTraceEvent(
                                 id = randomHex(12), traceId = tid, spanId = randomHex(10), parentSpanId = rootId,
+                                sessionId = "sess-playground",
                                 type = "TOOL_CALL", name = "tool:search_index",
                                 status = "OK", startMs = nowMs(), durationMs = 42,
                                 attributes = mapOf("hits" to "5"),
                             ),
-                            "tool call",
-                        )
-                    }
+                        ),
+                        "agent trace",
+                    )
                 },
                 onSimulateRateLimit = {
                     val tid = randomHex(16)
                     emitEvent(
                         WebTraceEvent(
                             id = randomHex(12), traceId = tid, spanId = randomHex(10),
+                            sessionId = "sess-playground",
                             type = "LLM_CALL", name = "llm:gpt-4o-mini",
                             level = "ERROR", status = "ERROR", startMs = nowMs(), durationMs = 118,
                             promptTokens = 240, completionTokens = 0,
@@ -412,29 +435,26 @@ fun KelemetryDashboardApp() {
                     )
                 },
                 onBurst = {
-                    scope.launch {
-                        val tid = randomHex(16)
-                        repeat(10) { idx ->
-                            val isErr = idx == 4 || idx == 8
-                            val typ = ALL_TYPES[idx % 5]
-                            emitEvent(
-                                WebTraceEvent(
-                                    id = randomHex(12), traceId = tid, spanId = randomHex(10),
-                                    type = typ, name = "burst:$typ #$idx",
-                                    level = if (isErr) "ERROR" else "INFO",
-                                    status = if (isErr) "ERROR" else "OK",
-                                    startMs = nowMs(),
-                                    durationMs = Random.nextLong(25, 950),
-                                    promptTokens = if (typ == "LLM_CALL") Random.nextInt(80, 420) else 0,
-                                    completionTokens = if (typ == "LLM_CALL") Random.nextInt(40, 260) else 0,
-                                    costUsd = if (typ == "LLM_CALL") Random.nextDouble(0.0002, 0.0025) else 0.0,
-                                    error = if (isErr) "Simulated timeout on burst #$idx" else null,
-                                    attributes = mapOf("batch" to "burst-10"),
-                                ),
-                                "burst #${idx + 1}",
-                            )
-                        }
+                    val tid = randomHex(16)
+                    val batch = (0 until 10).map { idx ->
+                        val isErr = idx == 4 || idx == 8
+                        val typ = ALL_TYPES[idx % 5]
+                        WebTraceEvent(
+                            id = randomHex(12), traceId = tid, spanId = randomHex(10),
+                            sessionId = "sess-burst",
+                            type = typ, name = "burst:$typ #$idx",
+                            level = if (isErr) "ERROR" else "INFO",
+                            status = if (isErr) "ERROR" else "OK",
+                            startMs = nowMs(),
+                            durationMs = Random.nextLong(25, 950),
+                            promptTokens = if (typ == "LLM_CALL") Random.nextInt(80, 420) else 0,
+                            completionTokens = if (typ == "LLM_CALL") Random.nextInt(40, 260) else 0,
+                            costUsd = if (typ == "LLM_CALL") Random.nextDouble(0.0002, 0.0025) else 0.0,
+                            error = if (isErr) "Simulated timeout on burst #$idx" else null,
+                            attributes = mapOf("batch" to "burst-10"),
+                        )
                     }
+                    emitBatch(batch, "burst-10")
                 },
                 onClear = { clearAll() },
             )

@@ -1,3 +1,5 @@
+![Kelemetry Banner](./system-design-canvas/banner.png)
+
 # Kelemetry
 
 Lightweight Kotlin/JVM telemetry & observability library (`:kelemetry-core`) with a **Compose Multiplatform Web (Wasm)** Bento dashboard (`:dashboard-web`), embedded **SQLite 30-day rolling retention**, **Grafana-style filtering**, and a built-in **Settings & Playground** tab for tracking AI agent actions, LLM calls, HTTP requests, tool executions, latencies, tokens, costs, and errors.

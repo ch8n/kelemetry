@@ -213,7 +213,8 @@ private fun postJson(url: String, body: String, onResult: (Int) -> Unit): Unit =
     """
 )
 
-private fun nowMs(): Long = js("Date.now()")
+private fun nowMsDouble(): Double = js("Date.now()")
+private fun nowMs(): Long = nowMsDouble().toLong()
 
 private fun randomHex(len: Int): String = buildString {
     val chars = "0123456789abcdef"

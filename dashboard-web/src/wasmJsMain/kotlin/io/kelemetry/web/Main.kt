@@ -132,27 +132,31 @@ data class WebEventsSnapshot(
 
 private fun fetchText(url: String, method: String = "GET", onResult: (String?) -> Unit): Unit = js(
     """
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
-    fetch(url, { method: method, signal: ctrl.signal })
-      .then(r => r.ok ? r.text() : null)
-      .then(t => { clearTimeout(timer); onResult(t); })
-      .catch(() => { clearTimeout(timer); onResult(null); })
+    {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      fetch(url, { method: method, signal: ctrl.signal })
+        .then(r => r.ok ? r.text() : null)
+        .then(t => { clearTimeout(timer); onResult(t); })
+        .catch(() => { clearTimeout(timer); onResult(null); });
+    }
     """
 )
 
 private fun postJson(url: String, body: String, onResult: (Int) -> Unit): Unit = js(
     """
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
-    fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: body,
-      signal: ctrl.signal
-    })
-      .then(r => { clearTimeout(timer); onResult(r.status); })
-      .catch(() => { clearTimeout(timer); onResult(0); })
+    {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body,
+        signal: ctrl.signal
+      })
+        .then(r => { clearTimeout(timer); onResult(r.status); })
+        .catch(() => { clearTimeout(timer); onResult(0); });
+    }
     """
 )
 

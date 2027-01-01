@@ -129,4 +129,24 @@ class KelemetryClientTest {
             Kelemetry.shutdown()
         }
     }
+
+    @Test
+    fun `timber-style flat logging and tag correlation work without wrappers`() {
+        try {
+            Kelemetry.init(KelemetryConfig(dbPath = null, consoleLogging = false))
+            val t = Kelemetry.tag(traceId = "tr-flat", sessionId = "sess-flat")
+            t.i("turn.start")
+            t.http("POST /v1/chat/completions", durationMs = 100, statusCode = 200)
+            t.llm("gpt-4o-mini", promptTokens = 50, completionTokens = 25, durationMs = 250)
+            t.tool("search", durationMs = 30)
+            t.e("boom", error = IllegalStateException("fail"))
+
+            val events = Kelemetry.snapshot().events
+            assertEquals(5, events.size)
+            assertTrue(events.all { it.traceId == "tr-flat" && it.sessionId == "sess-flat" })
+            assertEquals(EventStatus.ERROR, events.first { it.name == "boom" }.status)
+        } finally {
+            Kelemetry.shutdown()
+        }
+    }
 }

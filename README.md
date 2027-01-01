@@ -59,7 +59,7 @@ dependencies {
 
 ---
 
-## Quick Usage (Kotlin/JVM)
+## Quick Usage (Timber-Style — No Wrappers Required)
 
 ```kotlin
 import io.kelemetry.*
@@ -68,31 +68,23 @@ Kelemetry.init(
     KelemetryConfig(
         dbPath = "kelemetry.db",      // null disables SQLite
         retentionDays = 30,
-        jsonlPath = "events.jsonl",   // optional audit log
+        jsonlPath = "events.jsonl",   // optional
         dashboardPort = 8790,         // null disables embedded server
     )
 )
 
-val traceId = Kelemetry.newTraceId()
-Kelemetry.withSpan("agent.run:answer", EventType.AGENT_STEP, traceId = traceId) { root ->
-    Kelemetry.recordLlmCall(
-        traceId = traceId,
-        parentSpanId = root.spanId,
-        model = "gpt-4o-mini",
-        promptTokens = 412,
-        completionTokens = 168,
-        durationMs = 940,
-        costUsd = 0.0012,
-    )
-}
+// Flat one-line calls (just like Timber)
+Kelemetry.i("agent.started", mapOf("user" to "chetan"))
+Kelemetry.http("POST /v1/chat/completions", durationMs = 184, statusCode = 200)
+Kelemetry.llm("gpt-4o-mini", promptTokens = 412, completionTokens = 168, durationMs = 940, costUsd = 0.0012)
+Kelemetry.tool("search_docs", durationMs = 25, attrs = mapOf("query" to "OkHttp SSE"))
+Kelemetry.e("rate_limit_hit", message = "HTTP 429: Retry-After=2s")
 
-Kelemetry.logAction(
-    name = "tool:search",
-    type = EventType.TOOL_CALL,
-    traceId = traceId,
-    sessionId = "sess-1",
-    durationMs = 25,
-)
+// Or pin a traceId / sessionId once without nesting blocks
+val log = Kelemetry.tag(traceId = Kelemetry.newTraceId(), sessionId = "sess-1")
+log.i("turn.start")
+log.llm("gpt-4o-mini", promptTokens = 120, completionTokens = 64, durationMs = 420)
+log.tool("fetch_weather", durationMs = 38)
 ```
 
 ---
